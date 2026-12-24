@@ -1,0 +1,92 @@
+package me.daddycoach.config;
+
+import java.util.Arrays;
+import java.util.List;
+import org.springframework.boot.context.properties.ConfigurationProperties;
+
+@ConfigurationProperties(prefix = "daddycoach")
+public class DaddyCoachProperties {
+  private String timezone = "Asia/Shanghai";
+  private String familyName = "我们家";
+  private String familyPassphrase = "";
+  private String childNickname = "小朋友";
+  private boolean cookieSecure = true;
+  private String cookieName = "DC_SESSION";
+  private String csrfCookieName = "DC_CSRF";
+  private int sessionTtlDays = 7;
+  private String allowedOrigins = "https://daddycoach.me";
+  private String mediaDir = "./media-data";
+  private String mediaHmacSecret = "";
+  private String publicBaseUrl = "https://daddycoach.me";
+  private boolean whisperDeployed = false;
+  private String ffmpegPath = "ffmpeg";
+  private Ai ai = new Ai();
+  private int idempotencyTtlHours = 48;
+  private int parentVerificationTtlMinutes = 10;
+  private int pairingTtlMinutes = 10;
+  private int playbackTtlMinutes = 5;
+
+  public List<String> allowedOriginList() {
+    return Arrays.stream(allowedOrigins.split(","))
+        .map(String::trim)
+        .filter(s -> !s.isEmpty())
+        .toList();
+  }
+
+  public String getTimezone() { return timezone; }
+  public void setTimezone(String timezone) { this.timezone = timezone; }
+  public String getFamilyName() { return familyName; }
+  public void setFamilyName(String familyName) { this.familyName = familyName; }
+  public String getFamilyPassphrase() { return familyPassphrase; }
+  public void setFamilyPassphrase(String familyPassphrase) { this.familyPassphrase = familyPassphrase; }
+  public String getChildNickname() { return childNickname; }
+  public void setChildNickname(String childNickname) { this.childNickname = childNickname; }
+  public boolean isCookieSecure() { return cookieSecure; }
+  public void setCookieSecure(boolean cookieSecure) { this.cookieSecure = cookieSecure; }
+  public String getCookieName() { return cookieName; }
+  public void setCookieName(String cookieName) { this.cookieName = cookieName; }
+  public String getCsrfCookieName() { return csrfCookieName; }
+  public void setCsrfCookieName(String csrfCookieName) { this.csrfCookieName = csrfCookieName; }
+  public int getSessionTtlDays() { return sessionTtlDays; }
+  public void setSessionTtlDays(int sessionTtlDays) { this.sessionTtlDays = sessionTtlDays; }
+  public String getAllowedOrigins() { return allowedOrigins; }
+  public void setAllowedOrigins(String allowedOrigins) { this.allowedOrigins = allowedOrigins; }
+  public String getMediaDir() { return mediaDir; }
+  public void setMediaDir(String mediaDir) { this.mediaDir = mediaDir; }
+  public String getMediaHmacSecret() { return mediaHmacSecret; }
+  public void setMediaHmacSecret(String mediaHmacSecret) { this.mediaHmacSecret = mediaHmacSecret; }
+  public String getPublicBaseUrl() { return publicBaseUrl; }
+  public void setPublicBaseUrl(String publicBaseUrl) { this.publicBaseUrl = publicBaseUrl; }
+  public boolean isWhisperDeployed() { return whisperDeployed; }
+  public void setWhisperDeployed(boolean whisperDeployed) { this.whisperDeployed = whisperDeployed; }
+  public String getFfmpegPath() { return ffmpegPath; }
+  public void setFfmpegPath(String ffmpegPath) { this.ffmpegPath = ffmpegPath; }
+  public Ai getAi() { return ai; }
+  public void setAi(Ai ai) { this.ai = ai; }
+  public int getIdempotencyTtlHours() { return idempotencyTtlHours; }
+  public void setIdempotencyTtlHours(int idempotencyTtlHours) { this.idempotencyTtlHours = idempotencyTtlHours; }
+  public int getParentVerificationTtlMinutes() { return parentVerificationTtlMinutes; }
+  public void setParentVerificationTtlMinutes(int parentVerificationTtlMinutes) { this.parentVerificationTtlMinutes = parentVerificationTtlMinutes; }
+  public int getPairingTtlMinutes() { return pairingTtlMinutes; }
+  public void setPairingTtlMinutes(int pairingTtlMinutes) { this.pairingTtlMinutes = pairingTtlMinutes; }
+  public int getPlaybackTtlMinutes() { return playbackTtlMinutes; }
+  public void setPlaybackTtlMinutes(int playbackTtlMinutes) { this.playbackTtlMinutes = playbackTtlMinutes; }
+
+  public static class Ai {
+    private String adapter = "codex";
+    private String codexBinary = "codex";
+    private int concurrency = 2;
+    private int timeoutSeconds = 30;
+    private String schemaDir = "./schemas";
+    public String getAdapter() { return adapter; }
+    public void setAdapter(String adapter) { this.adapter = adapter; }
+    public String getCodexBinary() { return codexBinary; }
+    public void setCodexBinary(String codexBinary) { this.codexBinary = codexBinary; }
+    public int getConcurrency() { return concurrency; }
+    public void setConcurrency(int concurrency) { this.concurrency = concurrency; }
+    public int getTimeoutSeconds() { return timeoutSeconds; }
+    public void setTimeoutSeconds(int timeoutSeconds) { this.timeoutSeconds = timeoutSeconds; }
+    public String getSchemaDir() { return schemaDir; }
+    public void setSchemaDir(String schemaDir) { this.schemaDir = schemaDir; }
+  }
+}

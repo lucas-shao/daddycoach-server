@@ -1,0 +1,407 @@
+package me.daddycoach.activity;
+
+import java.time.Clock;
+import java.time.Instant;
+import java.time.LocalDate;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
+import me.daddycoach.auth.AuthService;
+import me.daddycoach.checkin.CheckInService;
+import me.daddycoach.common.ApiException;
+import me.daddycoach.common.Times;
+import me.daddycoach.common.Ulids;
+import me.daddycoach.security.AuthPrincipal;
+import org.springframework.http.HttpStatus;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+@Service
+public class ActivityService {
+  private final JdbcTemplate jdbc;
+  private final Clock clock;
+  private final CheckInService checkInService;
+  private final Map<String, Confirm> confirms = new ConcurrentHashMap<>();
+
+  public ActivityService(JdbcTemplate jdbc, Clock clock, CheckInService checkInService) {
+    this.jdbc = jdbc;
+    this.clock = clock;
+    this.checkInService = checkInService;
+  }
+
+  @Transactional
+  public Map<String, Object> create(AuthPrincipal principal, Map<String, Object> body) {
+    AuthService.requireDevice(principal);
+    String typeId = String.valueOf(body.get("activityTypeId"));
+    Map<String, Object> type = type(principal.familyId(), typeId);
+    Integer value = body.get("value") == null ? null : ((Number) body.get("value")).intValue();
+    validateValue(type, value, body.get("outlierConfirmToken") == null ? null : String.valueOf(body.get("outlierConfirmToken")), principal.childId());
+    Instant completedAt = body.get("completedAt") == null
+        ? clock.instant()
+        : java.time.OffsetDateTime.parse(normalizeInstant(String.valueOf(body.get("completedAt")))).toInstant();
+    LocalDate businessDate = completedAt.atZone(Times.SHANGHAI).toLocalDate();
+    LocalDate today = Times.businessDate(clock);
+    if (businessDate.isBefore(today)) {
+      throw ApiException.conflict("DATE_ROLLED_OVER", "本期不支持补录前一天成绩", null);
+    }
+    if (businessDate.isAfter(today)) {
+      businessDate = today;
+    }
+    String planItemId = body.get("planItemId") == null ? null : String.valueOf(body.get("planItemId"));
+    String source = resolveSource(principal.childId(), typeId, businessDate, planItemId);
+    String id = Ulids.next();
+    boolean outlier = body.get("outlierConfirmToken") != null;
+    jdbc.update(
+        """
+        INSERT INTO activity_record (id, child_id, activity_type_id, business_date, completed_at, value, unit, source, plan_item_id, outlier_confirmed)
+        VALUES (?,?,?,?,?,?,?,?,?,?)
+        """,
+        id, principal.childId(), typeId, java.sql.Date.valueOf(businessDate), java.sql.Timestamp.from(completedAt),
+        value, type.get("unit"), source, planItemId, outlier);
+    Map<String, Object> pb = updatePb(principal.childId(), type, id, value, completedAt, true);
+    checkInService.recompute(principal.childId(), businessDate);
+    return response(principal, id, type, pb, businessDate);
+  }
+
+  public Map<String, Object> list(AuthPrincipal principal, String typeId, String from, String to, Integer limit) {
+    AuthService.requireDadOrDevice(principal);
+    LocalDate today = Times.businessDate(clock);
+    LocalDate fromDate = from == null ? today.minusDays(30) : LocalDate.parse(from);
+    LocalDate toDate = to == null ? today : LocalDate.parse(to);
+    int lim = limit == null ? 20 : Math.min(limit, 100);
+    List<Map<String, Object>> items = jdbc.query(
+        """
+        SELECT * FROM activity_record
+        WHERE child_id = ? AND deleted_at IS NULL AND business_date BETWEEN ? AND ?
+          AND (? IS NULL OR activity_type_id = ?)
+        ORDER BY completed_at DESC, server_seq DESC
+        LIMIT ?
+        """,
+        (rs, i) -> recordView(rs),
+        principal.childId(), java.sql.Date.valueOf(fromDate), java.sql.Date.valueOf(toDate), typeId, typeId, lim);
+    return Map.of("items", items, "nextCursor", null);
+  }
+
+  @Transactional
+  public Map<String, Object> patch(AuthPrincipal principal, String id, Map<String, Object> body) {
+    AuthService.requireDevice(principal);
+    Map<String, Object> rec = record(principal.childId(), id);
+    int current = ((Number) rec.get("version")).intValue();
+    int version = body.get("version") == null ? -1 : ((Number) body.get("version")).intValue();
+    if (version != current) {
+      throw ApiException.versionConflict(current, Times.businessDate(clock).toString(), rec);
+    }
+    Map<String, Object> type = type(principal.familyId(), (String) rec.get("activity_type_id"));
+    Integer value = body.get("value") == null ? (Integer) rec.get("value") : ((Number) body.get("value")).intValue();
+    validateValue(type, value, body.get("outlierConfirmToken") == null ? null : String.valueOf(body.get("outlierConfirmToken")), principal.childId());
+    jdbc.update("UPDATE activity_record SET value=?, version=version+1, outlier_confirmed=?, updated_at=now() WHERE id=?",
+        value, body.get("outlierConfirmToken") != null, id);
+    recalcPb(principal.childId(), type);
+    LocalDate date = ((java.sql.Date) rec.get("business_date")).toLocalDate();
+    checkInService.recompute(principal.childId(), date);
+    return response(principal, id, type, currentPb(principal.childId(), (String) type.get("id")), date);
+  }
+
+  @Transactional
+  public void delete(AuthPrincipal principal, String id, Integer version) {
+    AuthService.requireDadOrDevice(principal);
+    Map<String, Object> rec = record(principal.childId(), id);
+    int current = ((Number) rec.get("version")).intValue();
+    if (version != null && version != current) {
+      throw ApiException.versionConflict(current, Times.businessDate(clock).toString(), rec);
+    }
+    jdbc.update("UPDATE activity_record SET deleted_at = now(), version = version + 1, updated_at = now() WHERE id = ?", id);
+    Map<String, Object> type = type(principal.familyId(), (String) rec.get("activity_type_id"));
+    recalcPb(principal.childId(), type);
+    checkInService.recompute(principal.childId(), ((java.sql.Date) rec.get("business_date")).toLocalDate());
+  }
+
+  public Map<String, Object> personalBests(AuthPrincipal principal) {
+    AuthService.requireDadOrDevice(principal);
+    List<Map<String, Object>> types = jdbc.queryForList(
+        "SELECT * FROM activity_type WHERE family_id = ? AND pb_enabled = true AND is_active = true", principal.familyId());
+    List<Map<String, Object>> items = new ArrayList<>();
+    for (Map<String, Object> type : types) {
+      List<Map<String, Object>> pb = jdbc.queryForList(
+          "SELECT * FROM personal_best WHERE child_id = ? AND activity_type_id = ?",
+          principal.childId(), type.get("id"));
+      Map<String, Object> item = new LinkedHashMap<>();
+      item.put("activityTypeId", type.get("id"));
+      item.put("name", type.get("name"));
+      item.put("unit", type.get("unit"));
+      if (pb.isEmpty()) {
+        item.put("bestValue", null);
+      } else {
+        item.put("bestValue", pb.getFirst().get("best_value"));
+        item.put("achievedAt", Times.format(((java.sql.Timestamp) pb.getFirst().get("achieved_at")).toInstant()));
+        item.put("recordId", pb.getFirst().get("record_id"));
+        item.put("recentEvents", jdbc.queryForList(
+            "SELECT new_value AS \"newValue\", previous_value AS \"previousValue\", delta, achieved_at FROM personal_best_event WHERE child_id = ? AND valid = true ORDER BY achieved_at DESC LIMIT 5",
+            principal.childId()));
+      }
+      items.add(item);
+    }
+    return Map.of("items", items);
+  }
+
+  public Map<String, Object> events(AuthPrincipal principal, String typeId) {
+    AuthService.requireDadOrDevice(principal);
+    List<Map<String, Object>> items = jdbc.query(
+        """
+        SELECT e.* FROM personal_best_event e
+        JOIN activity_record r ON r.id = e.record_id
+        WHERE e.child_id = ? AND r.activity_type_id = ? AND e.valid = true
+        ORDER BY e.achieved_at DESC
+        """,
+        (rs, i) -> {
+          Map<String, Object> m = new LinkedHashMap<>();
+          m.put("id", rs.getString("id"));
+          m.put("previousValue", rs.getInt("previous_value"));
+          m.put("newValue", rs.getInt("new_value"));
+          m.put("delta", rs.getInt("delta"));
+          m.put("achievedAt", Times.format(rs.getTimestamp("achieved_at").toInstant()));
+          return m;
+        },
+        principal.childId(), typeId);
+    return Map.of("items", items);
+  }
+
+  @Transactional
+  public Map<String, Object> receipt(AuthPrincipal principal, String eventId, Map<String, Object> body) {
+    AuthService.requireDevice(principal);
+    List<Map<String, Object>> existing = jdbc.queryForList(
+        "SELECT * FROM celebration_receipt WHERE event_id = ? AND device_id = ?",
+        eventId, principal.deviceBindingId());
+    if (existing.isEmpty()) {
+      jdbc.update(
+          "INSERT INTO celebration_receipt (id, event_id, device_id, presented_at, played_at, skipped_at) VALUES (?,?,?,?,?,?)",
+          Ulids.next(), eventId, principal.deviceBindingId(),
+          Boolean.TRUE.equals(body.get("presented")) ? java.sql.Timestamp.from(clock.instant()) : null,
+          Boolean.TRUE.equals(body.get("played")) ? java.sql.Timestamp.from(clock.instant()) : null,
+          Boolean.TRUE.equals(body.get("skipped")) ? java.sql.Timestamp.from(clock.instant()) : null);
+    }
+    return Map.of("eventId", eventId, "saved", true);
+  }
+
+  private Map<String, Object> updatePb(String childId, Map<String, Object> type, String recordId, Integer value, Instant at, boolean celebrate) {
+    if (!Boolean.TRUE.equals(type.get("pb_enabled")) || value == null) {
+      return Map.of("pbOutcome", "not_applicable");
+    }
+    List<Map<String, Object>> pb = jdbc.queryForList(
+        "SELECT * FROM personal_best WHERE child_id = ? AND activity_type_id = ?", childId, type.get("id"));
+    Map<String, Object> result = new LinkedHashMap<>();
+    if (pb.isEmpty()) {
+      jdbc.update(
+          "INSERT INTO personal_best (id, child_id, activity_type_id, best_value, unit, achieved_at, record_id) VALUES (?,?,?,?,?,?,?)",
+          Ulids.next(), childId, type.get("id"), value, type.get("unit"), java.sql.Timestamp.from(at), recordId);
+      result.put("pbOutcome", "baseline");
+      result.put("personalBest", Map.of("bestValue", value, "unit", type.get("unit"), "achievedAt", Times.format(at), "recordId", recordId));
+      return result;
+    }
+    int best = ((Number) pb.getFirst().get("best_value")).intValue();
+    if (value > best) {
+      String eventId = Ulids.next();
+      jdbc.update(
+          "INSERT INTO personal_best_event (id, child_id, record_id, previous_value, new_value, delta, achieved_at) VALUES (?,?,?,?,?,?,?)",
+          eventId, childId, recordId, best, value, value - best, java.sql.Timestamp.from(at));
+      jdbc.update(
+          "UPDATE personal_best SET best_value=?, achieved_at=?, record_id=?, version=version+1, updated_at=now() WHERE id=?",
+          value, java.sql.Timestamp.from(at), recordId, pb.getFirst().get("id"));
+      jdbc.update("UPDATE activity_record SET is_breakthrough = true WHERE id = ?", recordId);
+      result.put("pbOutcome", "breakthrough");
+      result.put("breakthroughEvent", Map.of("id", eventId, "previousValue", best, "newValue", value, "delta", value - best));
+      result.put("personalBest", Map.of("bestValue", value, "unit", type.get("unit"), "achievedAt", Times.format(at), "recordId", recordId));
+      if (celebrate) {
+        result.put("celebration", Map.of("eventId", eventId, "alsoCheckedIn", false));
+      }
+      return result;
+    }
+    result.put("pbOutcome", value == best ? "tied" : "normal");
+    result.put("personalBest", Map.of(
+        "bestValue", best,
+        "unit", pb.getFirst().get("unit"),
+        "achievedAt", Times.format(((java.sql.Timestamp) pb.getFirst().get("achieved_at")).toInstant()),
+        "recordId", pb.getFirst().get("record_id")));
+    return result;
+  }
+
+  private void recalcPb(String childId, Map<String, Object> type) {
+    if (!Boolean.TRUE.equals(type.get("pb_enabled"))) {
+      return;
+    }
+    jdbc.update("UPDATE personal_best_event SET valid = false WHERE record_id IN (SELECT id FROM activity_record WHERE child_id = ? AND activity_type_id = ?)",
+        childId, type.get("id"));
+    jdbc.update("DELETE FROM personal_best WHERE child_id = ? AND activity_type_id = ?", childId, type.get("id"));
+    jdbc.update("UPDATE activity_record SET is_breakthrough = false WHERE child_id = ? AND activity_type_id = ?", childId, type.get("id"));
+    List<Map<String, Object>> records = jdbc.queryForList(
+        "SELECT * FROM activity_record WHERE child_id = ? AND activity_type_id = ? AND deleted_at IS NULL AND value IS NOT NULL ORDER BY completed_at, server_seq, id",
+        childId, type.get("id"));
+    Integer best = null;
+    String bestId = null;
+    Instant bestAt = null;
+    for (Map<String, Object> rec : records) {
+      int value = ((Number) rec.get("value")).intValue();
+      Instant at = ((java.sql.Timestamp) rec.get("completed_at")).toInstant();
+      if (best == null) {
+        best = value;
+        bestId = (String) rec.get("id");
+        bestAt = at;
+      } else if (value > best) {
+        jdbc.update(
+            "INSERT INTO personal_best_event (id, child_id, record_id, previous_value, new_value, delta, achieved_at, valid) VALUES (?,?,?,?,?,?,?, true)",
+            Ulids.next(), childId, rec.get("id"), best, value, value - best, java.sql.Timestamp.from(at));
+        jdbc.update("UPDATE activity_record SET is_breakthrough = true WHERE id = ?", rec.get("id"));
+        best = value;
+        bestId = (String) rec.get("id");
+        bestAt = at;
+      }
+    }
+    if (best != null) {
+      jdbc.update(
+          "INSERT INTO personal_best (id, child_id, activity_type_id, best_value, unit, achieved_at, record_id) VALUES (?,?,?,?,?,?,?)",
+          Ulids.next(), childId, type.get("id"), best, type.get("unit"), java.sql.Timestamp.from(bestAt), bestId);
+    }
+  }
+
+  private void validateValue(Map<String, Object> type, Integer value, String confirmToken, String childId) {
+    String metric = (String) type.get("metric_type");
+    if ("completion".equals(metric) || "learning".equals(metric)) {
+      return;
+    }
+    if (value == null || value <= 0) {
+      throw ApiException.validation("成绩必须是正整数", List.of());
+    }
+    Integer hard = type.get("hard_limit") == null ? null : ((Number) type.get("hard_limit")).intValue();
+    if (hard != null && value > hard) {
+      throw new ApiException(HttpStatus.UNPROCESSABLE_ENTITY, "VALUE_EXCEEDS_HARD_LIMIT", "这个数字超过了上限，请改一下");
+    }
+    Integer soft = type.get("soft_limit") == null ? null : ((Number) type.get("soft_limit")).intValue();
+    boolean outlier = soft != null && value > soft;
+    List<Map<String, Object>> pb = jdbc.queryForList(
+        "SELECT best_value FROM personal_best WHERE child_id = ? AND activity_type_id = ?", childId, type.get("id"));
+    Integer count = jdbc.queryForObject(
+        "SELECT COUNT(*) FROM activity_record WHERE child_id = ? AND activity_type_id = ? AND deleted_at IS NULL",
+        Integer.class, childId, type.get("id"));
+    if (!pb.isEmpty() && count != null && count >= 3) {
+      int best = ((Number) pb.getFirst().get("best_value")).intValue();
+      if (value > best * 3) {
+        outlier = true;
+      }
+    }
+    if (outlier) {
+      if (confirmToken != null && confirms.containsKey(confirmToken) && confirms.get(confirmToken).matches(childId, (String) type.get("id"), value)) {
+        confirms.remove(confirmToken);
+        return;
+      }
+      String token = UUID.randomUUID().toString();
+      confirms.put(token, new Confirm(childId, (String) type.get("id"), value));
+      throw new ApiException(HttpStatus.UNPROCESSABLE_ENTITY, "OUTLIER_CONFIRM_REQUIRED",
+          "你刚才填的是 " + value + "，看看有没有多写一个 0？",
+          Map.of("confirmToken", token, "value", value));
+    }
+  }
+
+  private Map<String, Object> response(AuthPrincipal principal, String recordId, Map<String, Object> type, Map<String, Object> pb, LocalDate date) {
+    Map<String, Object> rec = jdbc.queryForMap("SELECT * FROM activity_record WHERE id = ?", recordId);
+    Map<String, Object> data = new LinkedHashMap<>();
+    data.put("record", Map.of(
+        "id", rec.get("id"),
+        "activityTypeId", rec.get("activity_type_id"),
+        "value", rec.get("value") == null ? 0 : rec.get("value"),
+        "unit", rec.get("unit") == null ? "" : rec.get("unit"),
+        "completedAt", Times.format(((java.sql.Timestamp) rec.get("completed_at")).toInstant()),
+        "businessDate", rec.get("business_date").toString(),
+        "source", rec.get("source"),
+        "isBreakthrough", rec.get("is_breakthrough"),
+        "version", rec.get("version")
+    ));
+    if (pb.get("personalBest") != null) {
+      data.put("personalBest", pb.get("personalBest"));
+    }
+    data.put("pbOutcome", pb.getOrDefault("pbOutcome", "normal"));
+    if (pb.get("breakthroughEvent") != null) {
+      data.put("breakthroughEvent", pb.get("breakthroughEvent"));
+    }
+    if (pb.get("celebration") != null) {
+      data.put("celebration", pb.get("celebration"));
+    }
+    data.put("checkIn", checkInService.view(principal.childId(), date));
+    data.put("affectedTasks", List.of());
+    return data;
+  }
+
+  private Map<String, Object> currentPb(String childId, String typeId) {
+    List<Map<String, Object>> pb = jdbc.queryForList("SELECT * FROM personal_best WHERE child_id = ? AND activity_type_id = ?", childId, typeId);
+    if (pb.isEmpty()) {
+      return Map.of("pbOutcome", "not_applicable");
+    }
+    return Map.of("pbOutcome", "normal", "personalBest", Map.of(
+        "bestValue", pb.getFirst().get("best_value"),
+        "unit", pb.getFirst().get("unit"),
+        "recordId", pb.getFirst().get("record_id"),
+        "achievedAt", Times.format(((java.sql.Timestamp) pb.getFirst().get("achieved_at")).toInstant())
+    ));
+  }
+
+  private String resolveSource(String childId, String typeId, LocalDate date, String planItemId) {
+    if (planItemId != null) {
+      List<Map<String, Object>> items = jdbc.queryForList("SELECT * FROM weekly_plan_item WHERE id = ?", planItemId);
+      if (!items.isEmpty() && "OPTIONAL_POOL".equals(items.getFirst().get("requirement_type"))) {
+        return "optional";
+      }
+      return "plan";
+    }
+    Integer n = jdbc.queryForObject(
+        "SELECT COUNT(*) FROM weekly_plan_item WHERE child_id = ? AND activity_type_id = ? AND business_date = ? AND status <> 'removed'",
+        Integer.class, childId, typeId, java.sql.Date.valueOf(date));
+    return n != null && n > 0 ? "plan" : "extra";
+  }
+
+  private Map<String, Object> type(String familyId, String id) {
+    List<Map<String, Object>> rows = jdbc.queryForList("SELECT * FROM activity_type WHERE id = ? AND family_id = ?", id, familyId);
+    if (rows.isEmpty()) {
+      throw ApiException.notFound();
+    }
+    return rows.getFirst();
+  }
+
+  private Map<String, Object> record(String childId, String id) {
+    List<Map<String, Object>> rows = jdbc.queryForList(
+        "SELECT * FROM activity_record WHERE id = ? AND child_id = ? AND deleted_at IS NULL", id, childId);
+    if (rows.isEmpty()) {
+      throw ApiException.notFound();
+    }
+    return rows.getFirst();
+  }
+
+  private Map<String, Object> recordView(java.sql.ResultSet rs) throws java.sql.SQLException {
+    Map<String, Object> m = new LinkedHashMap<>();
+    m.put("id", rs.getString("id"));
+    m.put("activityTypeId", rs.getString("activity_type_id"));
+    m.put("value", rs.getObject("value"));
+    m.put("unit", rs.getString("unit"));
+    m.put("completedAt", Times.format(rs.getTimestamp("completed_at").toInstant()));
+    m.put("businessDate", rs.getDate("business_date").toString());
+    m.put("isBreakthrough", rs.getBoolean("is_breakthrough"));
+    m.put("version", rs.getInt("version"));
+    m.put("source", rs.getString("source"));
+    return m;
+  }
+
+  private String normalizeInstant(String raw) {
+    if (raw.endsWith("Z") || raw.contains("+") || raw.lastIndexOf('-') > 10) {
+      return raw;
+    }
+    return raw + "+08:00";
+  }
+
+  private record Confirm(String childId, String typeId, int value) {
+    boolean matches(String c, String t, int v) {
+      return childId.equals(c) && typeId.equals(t) && value == v;
+    }
+  }
+}

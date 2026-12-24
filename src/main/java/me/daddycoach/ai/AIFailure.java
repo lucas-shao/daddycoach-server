@@ -1,0 +1,11 @@
+package me.daddycoach.ai;
+
+public enum AIFailure {
+  AI_LOGIN_REQUIRED,
+  AI_QUOTA_REACHED,
+  AI_TIMEOUT,
+  AI_INVALID_OUTPUT,
+  AI_UPSTREAM_BLOCKED,
+  AI_UNAVAILABLE,
+  AI_CONTENT_REJECTED
+}

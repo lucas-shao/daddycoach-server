@@ -1,0 +1,65 @@
+server:
+  port: ${DADDYCOACH_PORT:8080}
+  servlet:
+    context-path: /
+  tomcat:
+    max-http-form-post-size: 25MB
+    max-swallow-size: 25MB
+
+spring:
+  application:
+    name: daddycoach-server
+  jackson:
+    time-zone: Asia/Shanghai
+    serialization:
+      write-dates-as-timestamps: false
+    default-property-inclusion: non_null
+  servlet:
+    multipart:
+      max-file-size: 20MB
+      max-request-size: 25MB
+  datasource:
+    url: ${DADDYCOACH_DB_URL:jdbc:postgresql://localhost:5432/daddycoach}
+    username: ${DADDYCOACH_DB_USER:daddycoach}
+    password: ${DADDYCOACH_DB_PASSWORD:}
+    hikari:
+      maximum-pool-size: ${DADDYCOACH_DB_POOL_SIZE:8}
+  flyway:
+    enabled: true
+    locations: classpath:db/migration
+  sql:
+    init:
+      mode: never
+
+daddycoach:
+  timezone: Asia/Shanghai
+  family-name: ${DADDYCOACH_FAMILY_NAME:我们家}
+  family-passphrase: ${DADDYCOACH_FAMILY_PASSPHRASE:}
+  child-nickname: ${DADDYCOACH_CHILD_NICKNAME:小朋友}
+  cookie-secure: ${DADDYCOACH_COOKIE_SECURE:true}
+  cookie-name: DC_SESSION
+  csrf-cookie-name: DC_CSRF
+  session-ttl-days: ${DADDYCOACH_SESSION_TTL_DAYS:7}
+  allowed-origins: ${DADDYCOACH_ALLOWED_ORIGINS:https://daddycoach.me,http://localhost,http://localhost:5173,http://127.0.0.1:5173}
+  media-dir: ${DADDYCOACH_MEDIA_DIR:./media-data}
+  media-hmac-secret: ${DADDYCOACH_MEDIA_HMAC_SECRET:}
+  public-base-url: ${DADDYCOACH_PUBLIC_BASE_URL:https://daddycoach.me}
+  whisper-deployed: ${DADDYCOACH_WHISPER_DEPLOYED:false}
+  ffmpeg-path: ${DADDYCOACH_FFMPEG_PATH:ffmpeg}
+  ai:
+    adapter: ${DADDYCOACH_AI_ADAPTER:codex}
+    codex-binary: ${DADDYCOACH_CODEX_BINARY:codex}
+    concurrency: ${DADDYCOACH_AI_CONCURRENCY:2}
+    timeout-seconds: ${DADDYCOACH_AI_TIMEOUT_SECONDS:30}
+    schema-dir: ${DADDYCOACH_AI_SCHEMA_DIR:./schemas}
+  idempotency-ttl-hours: 48
+  parent-verification-ttl-minutes: 10
+  pairing-ttl-minutes: 10
+  playback-ttl-minutes: 5
+
+logging:
+  pattern:
+    level: "%5p [${spring.application.name:},%X{requestId:-}]"
+  level:
+    root: INFO
+    me.daddycoach: INFO
