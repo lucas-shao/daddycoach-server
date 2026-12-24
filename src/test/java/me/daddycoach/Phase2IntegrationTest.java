@@ -45,35 +45,7 @@ class Phase2IntegrationTest {
 
   @BeforeEach
   void reset() {
-    jdbc.update("DELETE FROM mastery_event");
-    jdbc.update("DELETE FROM daily_challenge");
-    jdbc.update("DELETE FROM math_attempt");
-    jdbc.update("DELETE FROM math_variant_hint");
-    jdbc.update("DELETE FROM math_practice_variant");
-    jdbc.update("DELETE FROM math_session_turn");
-    jdbc.update("UPDATE math_session SET replaced_by_session_id = NULL");
-    jdbc.update("DELETE FROM math_session");
-    jdbc.update("DELETE FROM mistake_entry");
-    jdbc.update("DELETE FROM recognition_region");
-    jdbc.update("DELETE FROM recognition");
-    jdbc.update("DELETE FROM english_word_feedback");
-    jdbc.update("DELETE FROM english_attempt");
-    jdbc.update("DELETE FROM english_target");
-    jdbc.update("DELETE FROM english_practice_session");
-    jdbc.update("DELETE FROM job");
-    jdbc.update("DELETE FROM time_anomaly_token");
-    jdbc.update("DELETE FROM daily_report");
-    jdbc.update("DELETE FROM celebration_receipt");
-    jdbc.update("DELETE FROM personal_best_event");
-    jdbc.update("DELETE FROM personal_best");
-    jdbc.update("DELETE FROM activity_record");
-    jdbc.update("DELETE FROM incomplete_reason_item");
-    jdbc.update("DELETE FROM incomplete_reason");
-    jdbc.update("DELETE FROM daily_check_in");
-    jdbc.update("DELETE FROM daily_optional_assignment");
-    jdbc.update("DELETE FROM weekly_plan_item");
-    jdbc.update("DELETE FROM weekly_plan");
-    jdbc.update("UPDATE device_binding SET revoked_at = now() WHERE revoked_at IS NULL");
+    IntegrationTestCleanup.reset(jdbc);
   }
 
   @AfterEach

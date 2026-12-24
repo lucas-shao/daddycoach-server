@@ -45,24 +45,7 @@ class E2eBackendRegressionTest {
 
   @BeforeEach
   void reset() {
-    jdbc.update("DELETE FROM audit_log");
-    jdbc.update("DELETE FROM mastery_event");
-    jdbc.update("DELETE FROM daily_challenge");
-    jdbc.update("DELETE FROM math_attempt");
-    jdbc.update("DELETE FROM math_variant_hint");
-    jdbc.update("DELETE FROM math_practice_variant");
-    jdbc.update("DELETE FROM math_session_turn");
-    jdbc.update("UPDATE math_session SET replaced_by_session_id = NULL");
-    jdbc.update("DELETE FROM math_session");
-    jdbc.update("DELETE FROM mistake_entry");
-    jdbc.update("DELETE FROM english_word_feedback");
-    jdbc.update("DELETE FROM english_attempt");
-    jdbc.update("DELETE FROM english_target");
-    jdbc.update("DELETE FROM english_practice_session");
-    jdbc.update("DELETE FROM daily_report");
-    jdbc.update("UPDATE dad_note SET audio_media_id = NULL");
-    jdbc.update("DELETE FROM media_asset");
-    jdbc.update("UPDATE device_binding SET revoked_at = now() WHERE revoked_at IS NULL");
+    IntegrationTestCleanup.reset(jdbc);
   }
 
   @AfterEach
