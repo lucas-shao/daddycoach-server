@@ -377,6 +377,26 @@ public class CheckInService {
     Map<String, Object> type = jdbc.queryForMap("SELECT * FROM activity_type WHERE id = ?", typeId);
     String metric = (String) type.get("metric_type");
     if ("learning".equals(metric)) {
+      String code = String.valueOf(type.get("code"));
+      if ("math".equals(code)) {
+        Integer attempts = jdbc.queryForObject(
+            """
+            SELECT COUNT(*) FROM math_attempt
+            WHERE child_id = ? AND business_date = ? AND verdict IN ('correct','incorrect')
+            """,
+            Integer.class, childId, java.sql.Date.valueOf(date));
+        return attempts != null && attempts > 0;
+      }
+      if ("english".equals(code)) {
+        Integer attempts = jdbc.queryForObject(
+            """
+            SELECT COUNT(*) FROM english_attempt a
+            JOIN english_target t ON t.id = a.target_id
+            WHERE a.child_id = ? AND a.business_date = ? AND a.validity = 'valid' AND t.target_type = 'sentence'
+            """,
+            Integer.class, childId, java.sql.Date.valueOf(date));
+        return attempts != null && attempts > 0;
+      }
       return false;
     }
     Integer n = jdbc.queryForObject(
@@ -490,11 +510,15 @@ public class CheckInService {
 
   private List<Map<String, Object>> reasons(String childId, LocalDate date) {
     return jdbc.query(
-        "SELECT id, target_item_ids, status FROM incomplete_reason WHERE child_id = ? AND business_date = ? AND status = 'active'",
-        (rs, i) -> Map.of(
-            "id", rs.getString("id"),
-            "targetItemIds", jsons.stringList(rs.getString("target_item_ids")),
-            "status", rs.getString("status")),
+        "SELECT id, target_item_ids, status, version FROM incomplete_reason WHERE child_id = ? AND business_date = ? AND status = 'active'",
+        (rs, i) -> {
+          Map<String, Object> item = new LinkedHashMap<>();
+          item.put("id", rs.getString("id"));
+          item.put("targetItemIds", jsons.stringList(rs.getString("target_item_ids")));
+          item.put("status", rs.getString("status"));
+          item.put("version", rs.getInt("version"));
+          return item;
+        },
         childId, java.sql.Date.valueOf(date));
   }
 
