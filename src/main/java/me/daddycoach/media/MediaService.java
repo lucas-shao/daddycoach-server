@@ -102,7 +102,7 @@ public class MediaService {
     assertAccessible(principal, media);
     Instant expires = clock.instant().plus(props.getPlaybackTtlMinutes(), ChronoUnit.MINUTES);
     String ticket = sign(id, principal.principalId(), principal.kind().name(), expires);
-    String url = props.getPublicBaseUrl() + "/api/v1/media/" + id + "/content?ticket=" + ticket;
+    String url = props.playbackUrl(id, ticket);
     Map<String, Object> data = new LinkedHashMap<>();
     data.put("url", url);
     data.put("audioUrl", url);
@@ -262,18 +262,10 @@ public class MediaService {
   }
 
   private Integer probeDurationMs(byte[] bytes, MediaTypeDetector.Detected detected) {
-    if ("audio/wav".equals(detected.mime()) && bytes.length > 44) {
-      int byteRate = leInt(bytes, 28);
-      int dataSize = leInt(bytes, 40);
-      if (byteRate > 0) {
-        return (int) ((dataSize * 1000L) / byteRate);
-      }
+    if ("audio/wav".equals(detected.mime())) {
+      return WavParser.durationMs(bytes);
     }
     return null;
-  }
-
-  private int leInt(byte[] b, int off) {
-    return (b[off] & 0xff) | ((b[off + 1] & 0xff) << 8) | ((b[off + 2] & 0xff) << 16) | ((b[off + 3] & 0xff) << 24);
   }
 
   private String sign(String mediaId, String principalId, String kind, Instant expires) {

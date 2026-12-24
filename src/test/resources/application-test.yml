@@ -10,6 +10,8 @@ daddycoach:
   cookie-secure: false
   media-hmac-secret: test-media-hmac-secret-value
   media-dir: ${java.io.tmpdir}/daddycoach-media-test
+  media:
+    public-base-url: ${DADDYCOACH_MEDIA_PUBLIC_BASE_URL:}
   allowed-origins: http://localhost,https://daddycoach.me
   public-base-url: http://localhost
   seed-enabled: false

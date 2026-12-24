@@ -19,6 +19,7 @@ import me.daddycoach.common.Jsons;
 import me.daddycoach.common.Times;
 import me.daddycoach.common.Ulids;
 import me.daddycoach.config.DaddyCoachProperties;
+import me.daddycoach.math.MathService;
 import me.daddycoach.note.DadNoteService;
 import me.daddycoach.security.AuthPrincipal;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -34,9 +35,11 @@ public class ReportService {
   private final DadNoteService dadNoteService;
   private final AIAdapter aiAdapter;
   private final DaddyCoachProperties props;
+  private final MathService mathService;
 
   public ReportService(JdbcTemplate jdbc, Jsons jsons, Clock clock, CheckInService checkInService,
-                       DadNoteService dadNoteService, AIAdapter aiAdapter, DaddyCoachProperties props) {
+                       DadNoteService dadNoteService, AIAdapter aiAdapter, DaddyCoachProperties props,
+                       MathService mathService) {
     this.jdbc = jdbc;
     this.jsons = jsons;
     this.clock = clock;
@@ -44,6 +47,7 @@ public class ReportService {
     this.dadNoteService = dadNoteService;
     this.aiAdapter = aiAdapter;
     this.props = props;
+    this.mathService = mathService;
   }
 
   @Transactional
@@ -104,6 +108,7 @@ public class ReportService {
         id));
     data.put("unlocked", unlocked);
     data.put("solution", unlocked ? jsonMap(session.get("solution")) : null);
+    data.put("variants", mathService.publicVariantsForSession(id));
     return data;
   }
 
@@ -129,6 +134,13 @@ public class ReportService {
         ORDER BY a.submitted_at
         """,
         id);
+    List<Map<String, Object>> attemptViews = new ArrayList<>();
+    for (Map<String, Object> attempt : attempts) {
+      Map<String, Object> view = new LinkedHashMap<>(attempt);
+      view.put("alignment", jsons.parse(attempt.get("alignment")));
+      view.put("focusWords", jsons.parse(attempt.get("focusWords")));
+      attemptViews.add(view);
+    }
     Map<String, Object> data = new LinkedHashMap<>();
     data.put("sessionId", session.get("id"));
     data.put("businessDate", date.toString());
@@ -137,7 +149,7 @@ public class ReportService {
     data.put("sentences", jsonList(session.get("sentences")));
     data.put("accent", session.get("accent"));
     data.put("targets", targets);
-    data.put("attempts", attempts);
+    data.put("attempts", attemptViews);
     return data;
   }
 
@@ -419,17 +431,10 @@ public class ReportService {
       Map<String, Object> cast = (Map<String, Object>) map;
       return cast;
     }
-    return jsons.map(String.valueOf(raw));
+    return jsons.map(raw);
   }
 
   private List<Object> jsonList(Object raw) {
-    if (raw == null) {
-      return List.of();
-    }
-    try {
-      return jsons.mapper().readValue(String.valueOf(raw), new com.fasterxml.jackson.core.type.TypeReference<List<Object>>() {});
-    } catch (Exception e) {
-      return List.of();
-    }
+    return jsons.list(raw);
   }
 }

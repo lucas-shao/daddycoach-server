@@ -1,7 +1,9 @@
 package me.daddycoach.config;
 
 import com.fasterxml.jackson.core.JsonGenerator;
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.JsonSerializer;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.SerializerProvider;
 import com.fasterxml.jackson.databind.module.SimpleModule;
 import java.io.IOException;
@@ -30,8 +32,43 @@ public class JacksonConfig {
           gen.writeString(Times.format(value.toInstant()));
         }
       });
+      registerPgObjectSerializer(module);
       builder.modulesToInstall(module);
       builder.timeZone(java.util.TimeZone.getTimeZone(Times.SHANGHAI));
     };
+  }
+
+  @SuppressWarnings("unchecked")
+  private static void registerPgObjectSerializer(SimpleModule module) {
+    try {
+      Class<Object> pgObject = (Class<Object>) Class.forName("org.postgresql.util.PGobject");
+      module.addSerializer(pgObject, new JsonSerializer<>() {
+        @Override
+        public void serialize(Object value, JsonGenerator gen, SerializerProvider serializers) throws IOException {
+          String json = pgJson(value);
+          if (json == null) {
+            gen.writeNull();
+            return;
+          }
+          ObjectMapper mapper = (ObjectMapper) gen.getCodec();
+          JsonNode node = mapper.readTree(json);
+          gen.writeTree(node);
+        }
+      });
+    } catch (ClassNotFoundException ignored) {
+      // Driver is runtime-scoped; skip when it is absent from the compile/test classpath.
+    }
+  }
+
+  private static String pgJson(Object value) {
+    if (value == null) {
+      return null;
+    }
+    try {
+      Object raw = value.getClass().getMethod("getValue").invoke(value);
+      return raw == null ? null : String.valueOf(raw);
+    } catch (ReflectiveOperationException e) {
+      return String.valueOf(value);
+    }
   }
 }

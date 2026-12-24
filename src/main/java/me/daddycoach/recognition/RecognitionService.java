@@ -227,14 +227,7 @@ public class RecognitionService {
   }
 
   private List<Object> jsonList(Object raw) {
-    if (raw == null) {
-      return List.of();
-    }
-    try {
-      return jsons.mapper().readValue(String.valueOf(raw), new TypeReference<List<Object>>() {});
-    } catch (Exception e) {
-      return List.of();
-    }
+    return jsons.list(raw);
   }
 
   @SuppressWarnings("unchecked")

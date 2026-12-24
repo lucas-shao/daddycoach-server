@@ -51,20 +51,7 @@ class ApiIntegrationTest {
 
   @org.junit.jupiter.api.BeforeEach
   void resetBusinessData() {
-    jdbc.update("DELETE FROM celebration_receipt");
-    jdbc.update("DELETE FROM personal_best_event");
-    jdbc.update("DELETE FROM personal_best");
-    jdbc.update("DELETE FROM activity_record");
-    jdbc.update("DELETE FROM incomplete_reason_item");
-    jdbc.update("DELETE FROM incomplete_reason");
-    jdbc.update("DELETE FROM daily_check_in");
-    jdbc.update("DELETE FROM daily_optional_assignment");
-    jdbc.update("DELETE FROM weekly_plan_item");
-    jdbc.update("DELETE FROM weekly_plan");
-    jdbc.update("UPDATE dad_note SET revoked_at = COALESCE(revoked_at, now())");
-    jdbc.update("UPDATE device_binding SET revoked_at = now() WHERE revoked_at IS NULL");
-    jdbc.update("UPDATE child_profile SET nickname = '小朋友'");
-    jdbc.update("UPDATE family SET settings_version = 1, dad_avatar_id = NULL");
+    IntegrationTestCleanup.reset(jdbc);
   }
 
   @AfterEach

@@ -18,6 +18,7 @@ public class DaddyCoachProperties {
   private String mediaDir = "./media-data";
   private String mediaHmacSecret = "";
   private String publicBaseUrl = "https://daddycoach.me";
+  private Media media = new Media();
   private boolean whisperDeployed = false;
   private String ffmpegPath = "ffmpeg";
   private Ai ai = new Ai();
@@ -57,6 +58,28 @@ public class DaddyCoachProperties {
   public void setMediaHmacSecret(String mediaHmacSecret) { this.mediaHmacSecret = mediaHmacSecret; }
   public String getPublicBaseUrl() { return publicBaseUrl; }
   public void setPublicBaseUrl(String publicBaseUrl) { this.publicBaseUrl = publicBaseUrl; }
+  public Media getMedia() { return media; }
+  public void setMedia(Media media) { this.media = media; }
+
+  public String mediaPublicBaseUrl() {
+    if (media == null || media.getPublicBaseUrl() == null) {
+      return "";
+    }
+    return media.getPublicBaseUrl().trim();
+  }
+
+  public String playbackUrl(String mediaId, String ticket) {
+    String path = "/api/v1/media/" + mediaId + "/content?ticket=" + ticket;
+    String base = mediaPublicBaseUrl();
+    if (base.isEmpty()) {
+      return path;
+    }
+    while (base.endsWith("/")) {
+      base = base.substring(0, base.length() - 1);
+    }
+    return base + path;
+  }
+
   public boolean isWhisperDeployed() { return whisperDeployed; }
   public void setWhisperDeployed(boolean whisperDeployed) { this.whisperDeployed = whisperDeployed; }
   public String getFfmpegPath() { return ffmpegPath; }
@@ -71,6 +94,12 @@ public class DaddyCoachProperties {
   public void setPairingTtlMinutes(int pairingTtlMinutes) { this.pairingTtlMinutes = pairingTtlMinutes; }
   public int getPlaybackTtlMinutes() { return playbackTtlMinutes; }
   public void setPlaybackTtlMinutes(int playbackTtlMinutes) { this.playbackTtlMinutes = playbackTtlMinutes; }
+
+  public static class Media {
+    private String publicBaseUrl = "";
+    public String getPublicBaseUrl() { return publicBaseUrl; }
+    public void setPublicBaseUrl(String publicBaseUrl) { this.publicBaseUrl = publicBaseUrl; }
+  }
 
   public static class Ai {
     private String adapter = "codex";

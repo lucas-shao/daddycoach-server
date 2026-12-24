@@ -100,12 +100,12 @@ public class FamilyService {
     }
     List<String> photoIds = body.get("dadPhotoIds") instanceof List<?> list
         ? list.stream().map(String::valueOf).toList()
-        : jsons.stringList(String.valueOf(family.get("dad_photo_ids")));
+        : jsons.stringList(family.get("dad_photo_ids"));
     for (String id : photoIds) {
       assertPhoto(principal.familyId(), id);
     }
     Object clips = body.get("encouragementClipIdsByScene");
-    String clipsJson = clips == null ? String.valueOf(family.get("encouragement_clip_ids_by_scene")) : jsons.write(clips);
+    String clipsJson = clips == null ? jsons.jsonText(family.get("encouragement_clip_ids_by_scene")) : jsons.write(clips);
     if (clips instanceof Map<?, ?> map) {
       for (Object value : map.values()) {
         if (value instanceof List<?> ids) {
@@ -192,7 +192,7 @@ public class FamilyService {
     }
     data.put("dadAvatar", avatar(family));
     data.put("dadPhotos", photos(familyId, true));
-    data.put("encouragementClipsByScene", jsons.map(String.valueOf(family.get("encouragement_clip_ids_by_scene"))));
+    data.put("encouragementClipsByScene", jsons.map(family.get("encouragement_clip_ids_by_scene")));
     data.put("activityTypesVersion", typeVersion);
     data.put("assetsVersion", assetsVersion);
     data.put("features", features());
