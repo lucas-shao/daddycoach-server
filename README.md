@@ -25,6 +25,19 @@ export DADDYCOACH_MEDIA_HMAC_SECRET='replace-with-long-random-secret'
 
 测试默认连接 `jdbc:postgresql://localhost:5432/daddycoach_test`，使用真实 PostgreSQL 跑 Flyway。CI 通过 GitHub Actions 服务容器提供同一引擎。本阶段未使用 Testcontainers（环境无 Docker）。
 
+本地一键编排（PostgreSQL 16 + 服务，默认 Mock AI）：
+
+```bash
+cp deploy/local/.env.example deploy/local/.env
+# 编辑口令与媒体密钥后：
+bash deploy/local/up.sh
+# 需要演示数据时，把 DADDYCOACH_SEED_ENABLED=true 后重启，再执行：
+bash deploy/local/seed.sh
+bash deploy/local/down.sh
+```
+
+脚本回归：`bash deploy/local/test-scripts.sh`。
+
 ## 主要环境变量
 
 | 变量 | 说明 |

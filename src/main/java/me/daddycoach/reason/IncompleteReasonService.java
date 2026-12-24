@@ -9,6 +9,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import me.daddycoach.audit.AuditService;
 import me.daddycoach.auth.AuthService;
 import me.daddycoach.checkin.CheckInService;
 import me.daddycoach.common.ApiException;
@@ -32,13 +33,16 @@ public class IncompleteReasonService {
   private final Jsons jsons;
   private final MediaService mediaService;
   private final CheckInService checkInService;
+  private final AuditService auditService;
 
-  public IncompleteReasonService(JdbcTemplate jdbc, Clock clock, Jsons jsons, MediaService mediaService, CheckInService checkInService) {
+  public IncompleteReasonService(JdbcTemplate jdbc, Clock clock, Jsons jsons, MediaService mediaService,
+                                 CheckInService checkInService, AuditService auditService) {
     this.jdbc = jdbc;
     this.clock = clock;
     this.jsons = jsons;
     this.mediaService = mediaService;
     this.checkInService = checkInService;
+    this.auditService = auditService;
   }
 
   public Map<String, Object> uploadVoice(AuthPrincipal principal, MultipartFile file) {
@@ -164,13 +168,19 @@ public class IncompleteReasonService {
   public void deleteContent(AuthPrincipal principal, String id) {
     AuthService.requireDad(principal);
     Map<String, Object> row = load(principal.childId(), id);
-    jdbc.update(
-        "UPDATE incomplete_reason SET voice_asset_id = NULL, transcript = NULL, reason_tag = NULL, content_deleted_at = now(), updated_at = now() WHERE id = ?",
-        id);
     if (row.get("voice_asset_id") != null) {
       Map<String, Object> media = mediaService.load((String) row.get("voice_asset_id"));
       mediaService.markDeleted((String) row.get("voice_asset_id"), media);
     }
+    jdbc.update(
+        """
+        UPDATE incomplete_reason
+        SET voice_asset_id = NULL, transcript = NULL, reason_tag = NULL,
+            content_deleted_at = now(), content_deleted = true, updated_at = now()
+        WHERE id = ?
+        """,
+        id);
+    auditService.record(principal, "DELETE_REASON_CONTENT", "incomplete_reason", id);
   }
 
   private List<String> remainingItems(String childId, LocalDate date) {

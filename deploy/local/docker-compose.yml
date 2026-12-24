@@ -1,0 +1,58 @@
+services:
+  postgres:
+    image: postgres:16
+    container_name: daddycoach-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB}
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+    ports:
+      - "${POSTGRES_PORT:-5432}:5432"
+    volumes:
+      - daddycoach-pg:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $$POSTGRES_USER -d $$POSTGRES_DB"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+      start_period: 10s
+
+  daddycoach-server:
+    build:
+      context: ../..
+      dockerfile: Dockerfile
+    container_name: daddycoach-server
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    ports:
+      - "${DADDYCOACH_HTTP_PORT:-8080}:8080"
+    environment:
+      DADDYCOACH_DB_URL: jdbc:postgresql://postgres:5432/${POSTGRES_DB}
+      DADDYCOACH_DB_USER: ${POSTGRES_USER}
+      DADDYCOACH_DB_PASSWORD: ${POSTGRES_PASSWORD}
+      DADDYCOACH_FAMILY_PASSPHRASE: ${DADDYCOACH_FAMILY_PASSPHRASE}
+      DADDYCOACH_CHILD_NICKNAME: ${DADDYCOACH_CHILD_NICKNAME:-小朋友}
+      DADDYCOACH_MEDIA_HMAC_SECRET: ${DADDYCOACH_MEDIA_HMAC_SECRET:-${DADDYCOACH_MEDIA_SECRET}}
+      DADDYCOACH_MEDIA_DIR: /var/lib/daddycoach/media
+      DADDYCOACH_COOKIE_SECURE: ${DADDYCOACH_COOKIE_SECURE:-false}
+      DADDYCOACH_SEED_ENABLED: ${DADDYCOACH_SEED_ENABLED:-false}
+      DADDYCOACH_PUBLIC_BASE_URL: ${DADDYCOACH_PUBLIC_BASE_URL:-http://localhost:8080}
+      DADDYCOACH_ALLOWED_ORIGINS: ${DADDYCOACH_ALLOWED_ORIGINS:-http://localhost,http://localhost:5173}
+      DADDYCOACH_AI_ADAPTER: ${DADDYCOACH_AI_ADAPTER:-${DADDYCOACH_AI_PROVIDER:-mock}}
+      DADDYCOACH_AI_PROVIDER: ${DADDYCOACH_AI_PROVIDER:-mock}
+    volumes:
+      - daddycoach-media:/var/lib/daddycoach/media
+      - ${CODEX_AUTH_PATH:-./.codex-auth}:/home/daddycoach/.codex
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8080/api/v1/health || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 40s
+
+volumes:
+  daddycoach-pg:
+  daddycoach-media:

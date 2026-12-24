@@ -12,6 +12,10 @@ daddycoach:
   media-dir: ${java.io.tmpdir}/daddycoach-media-test
   allowed-origins: http://localhost,https://daddycoach.me
   public-base-url: http://localhost
+  seed-enabled: false
+  retention:
+    enabled: false
+    cron: "0 0 0 1 1 *"
   ai:
     adapter: mock
     timeout-seconds: 2

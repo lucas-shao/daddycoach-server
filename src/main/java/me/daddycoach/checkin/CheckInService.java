@@ -9,6 +9,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Random;
 import me.daddycoach.auth.AuthService;
+import me.daddycoach.challenge.ChallengeService;
 import me.daddycoach.common.ApiException;
 import me.daddycoach.common.Jsons;
 import me.daddycoach.common.Times;
@@ -26,12 +27,15 @@ public class CheckInService {
   private final Jsons jsons;
   private final Clock clock;
   private final DadNoteService dadNoteService;
+  private final ChallengeService challengeService;
 
-  public CheckInService(JdbcTemplate jdbc, Jsons jsons, Clock clock, @Lazy DadNoteService dadNoteService) {
+  public CheckInService(JdbcTemplate jdbc, Jsons jsons, Clock clock, @Lazy DadNoteService dadNoteService,
+                        @Lazy ChallengeService challengeService) {
     this.jdbc = jdbc;
     this.jsons = jsons;
     this.clock = clock;
     this.dadNoteService = dadNoteService;
+    this.challengeService = challengeService;
   }
 
   public Map<String, Object> home(AuthPrincipal principal, LocalDate date) {
@@ -47,7 +51,7 @@ public class CheckInService {
     data.put("checkIn", view(principal.childId(), d));
     data.put("optionalAssignment", assignmentView(principal.childId(), d));
     data.put("incompleteReasons", reasons(principal.childId(), d));
-    data.put("challenge", Map.of("available", false, "total", 0, "completed", 0));
+    data.put("challenge", challengeService.homeSummary(principal.childId(), d));
     data.put("resume", resume(principal.childId(), d));
     return data;
   }
@@ -100,7 +104,7 @@ public class CheckInService {
     data.put("activities", jdbc.queryForList(
         "SELECT id, activity_type_id, value, unit, completed_at, is_breakthrough, version FROM activity_record WHERE child_id = ? AND business_date = ? AND deleted_at IS NULL ORDER BY completed_at, server_seq",
         principal.childId(), java.sql.Date.valueOf(date)));
-    data.put("challenge", Map.of("total", 0, "completed", 0));
+    data.put("challenge", challengeService.homeSummary(principal.childId(), date));
     data.put("dadNote", principal.isDevice()
         ? dadNoteService.deviceVisibleNote(principal, date)
         : dadNoteService.dadVisibleNote(principal, date));
