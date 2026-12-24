@@ -28,6 +28,7 @@ public class MockAIAdapter implements AIAdapter {
       case MATH_GUIDE -> mathGuide(prompt);
       case VARIANT_GENERATE -> variants(prompt);
       case REPORT_SUMMARY -> report(prompt);
+      case ENGLISH_FEEDBACK -> englishFeedback(prompt);
       default -> Map.of("ok", true);
     };
     try {
@@ -127,6 +128,23 @@ public class MockAIAdapter implements AIAdapter {
         "unit", unit,
         "check", answer + unit));
     return item;
+  }
+
+  private Map<String, Object> englishFeedback(String prompt) {
+    List<Map<String, Object>> comparison = new ArrayList<>();
+    comparison.add(Map.of("target", "usually", "recognized", prompt.contains("usual") ? "usual" : "usually",
+        "match", !prompt.contains("usual get")));
+    List<Map<String, Object>> focus = new ArrayList<>();
+    if (prompt.contains("usual") && !prompt.toLowerCase().contains("recognized=i usually")) {
+      focus.add(Map.of("word", "usually", "position", 1, "suggestion", "再听一遍 usually"));
+    }
+    Map<String, Object> out = new LinkedHashMap<>();
+    out.put("comparison", comparison);
+    out.put("focusWords", focus);
+    out.put("feedback", focus.isEmpty()
+        ? "读得很清楚，继续保持。"
+        : "我们再听一遍 usually，然后一起慢慢读。");
+    return out;
   }
 
   private Map<String, Object> report(String prompt) {

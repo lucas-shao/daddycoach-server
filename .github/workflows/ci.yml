@@ -38,3 +38,5 @@ jobs:
           cache: maven
       - name: Run tests
         run: ./mvnw -B clean test
+      - name: Local script regression tests
+        run: bash deploy/local/test-scripts.sh

@@ -42,12 +42,16 @@ daddycoach:
   session-ttl-days: ${DADDYCOACH_SESSION_TTL_DAYS:7}
   allowed-origins: ${DADDYCOACH_ALLOWED_ORIGINS:https://daddycoach.me,http://localhost,http://localhost:5173,http://127.0.0.1:5173}
   media-dir: ${DADDYCOACH_MEDIA_DIR:./media-data}
-  media-hmac-secret: ${DADDYCOACH_MEDIA_HMAC_SECRET:}
+  media-hmac-secret: ${DADDYCOACH_MEDIA_HMAC_SECRET:${DADDYCOACH_MEDIA_SECRET:}}
+  seed-enabled: ${DADDYCOACH_SEED_ENABLED:false}
+  retention:
+    enabled: ${DADDYCOACH_RETENTION_ENABLED:true}
+    cron: ${DADDYCOACH_RETENTION_CRON:0 20 3 * * *}
   public-base-url: ${DADDYCOACH_PUBLIC_BASE_URL:https://daddycoach.me}
   whisper-deployed: ${DADDYCOACH_WHISPER_DEPLOYED:false}
   ffmpeg-path: ${DADDYCOACH_FFMPEG_PATH:ffmpeg}
   ai:
-    adapter: ${DADDYCOACH_AI_ADAPTER:codex}
+    adapter: ${DADDYCOACH_AI_ADAPTER:${DADDYCOACH_AI_PROVIDER:${AI_PROVIDER:codex}}}
     codex-binary: ${DADDYCOACH_CODEX_BINARY:codex}
     concurrency: ${DADDYCOACH_AI_CONCURRENCY:2}
     timeout-seconds: ${DADDYCOACH_AI_TIMEOUT_SECONDS:30}

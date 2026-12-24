@@ -77,6 +77,9 @@ public class AuthFilter extends OncePerRequestFilter {
     if ("GET".equals(method) && "/api/v1/health".equals(path)) {
       return true;
     }
+    if ("POST".equals(method) && "/api/v1/local/seed".equals(path)) {
+      return true;
+    }
     if ("GET".equals(method) && "/api/v1/auth/csrf".equals(path)) {
       return true;
     }

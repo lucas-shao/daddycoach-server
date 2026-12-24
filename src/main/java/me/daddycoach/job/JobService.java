@@ -111,6 +111,7 @@ public class JobService {
         m.put("variantIds", parsed.getOrDefault("variantIds", List.of()));
         yield m;
       }
+      case "FAMILY_DATA_WIPE" -> parsed;
       case "DAD_NOTE_TRANSCODE" -> {
         Map<String, Object> m = new LinkedHashMap<>();
         Object mediaId = parsed.get("mediaId") != null ? parsed.get("mediaId") : parsed.get("audioKey");

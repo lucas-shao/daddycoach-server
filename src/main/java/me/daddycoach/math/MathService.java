@@ -80,6 +80,7 @@ public class MathService {
       jdbc.update("UPDATE math_session SET replaced_by_session_id = ?, updated_at = now() WHERE id = ?",
           sessionId, replaced.get("id"));
     }
+    archiveSessionIfNeeded(principal.childId(), loadSession(principal.childId(), sessionId), today, false);
     Map<String, Object> session = loadSession(principal.childId(), sessionId);
     Map<String, Object> turn = generateTurn(session, "answer", null, 1);
     persistTurn(sessionId, 1, "ask", "text", null, turn, true);
@@ -168,6 +169,9 @@ public class MathService {
       if (stored.get("finalAnswer") != null) {
         expected = String.valueOf(stored.get("finalAnswer"));
       }
+      if (!MathAnswers.numericEquals(text, expected)) {
+        archiveSessionIfNeeded(principal.childId(), session, Times.businessDate(clock), false);
+      }
       if (MathAnswers.numericEquals(text, expected)) {
         jdbc.update(
             "UPDATE math_session SET valid_attempts = valid_attempts + 1, unlocked_at = now(), unlock_reason = 'independent_correct', stage = 'explain', version = version + 1, updated_at = now() WHERE id = ?",
@@ -179,6 +183,7 @@ public class MathService {
             "hintLevel", hintLevel,
             "allowedActions", List.of("view_solution"));
         persistTurn(id, nextTurnNo(id), action, source, text, turn, true);
+        archiveSessionIfNeeded(principal.childId(), loadSession(principal.childId(), id), Times.businessDate(clock), true);
         return turnResponse(principal, id, turn, Map.of("status", "ok"), true);
       }
     }
@@ -257,22 +262,25 @@ public class MathService {
     }
     AIResult<Map<String, Object>> result = runAi(AITaskType.VARIANT_GENERATE, "session=" + sessionId);
     List<Map<String, Object>> created = new ArrayList<>();
+    String mistakeId = mistakeIdForSession(principal.childId(), sessionId);
     if (result.status() == AIStatus.OK && result.value() != null && result.value().get("items") instanceof List<?> items) {
       for (Object item : items) {
         if (item instanceof Map<?, ?> map) {
-          created.add(insertVariant(principal.childId(), sessionId, null, "instant", cast(map), false));
+          created.add(insertVariant(principal.childId(), sessionId, mistakeId, "instant", cast(map), false));
         }
       }
     }
     if (created.isEmpty()) {
       for (Map<String, Object> backup : MathBank.backups()) {
-        created.add(insertVariant(principal.childId(), sessionId, null, "instant", backup, true));
+        created.add(insertVariant(principal.childId(), sessionId, mistakeId, "instant", backup, true));
         if (created.size() >= 2) {
           break;
         }
       }
       jdbc.update("UPDATE math_session SET stage = 'variants', status = 'COMPLETED', version = version + 1, updated_at = now() WHERE id = ?",
           sessionId);
+      archiveSessionIfNeeded(principal.childId(), loadSession(principal.childId(), sessionId), Times.businessDate(clock), false);
+      linkMistakeToSessionVariants(principal.childId(), sessionId);
       if (created.isEmpty()) {
         return Map.of("items", List.of(), "ai", Map.of("status", "degraded", "reason",
             result.failure() == null ? "AI_UNAVAILABLE" : result.failure().name(), "retryable", true));
@@ -283,6 +291,8 @@ public class MathService {
     }
     jdbc.update("UPDATE math_session SET stage = 'variants', status = 'COMPLETED', version = version + 1, updated_at = now() WHERE id = ?",
         sessionId);
+    archiveSessionIfNeeded(principal.childId(), loadSession(principal.childId(), sessionId), Times.businessDate(clock), false);
+    linkMistakeToSessionVariants(principal.childId(), sessionId);
     return Map.of("items", created.stream().map(this::variantPublic).toList(), "ai", Map.of("status", "ok"));
   }
 
@@ -351,6 +361,7 @@ public class MathService {
     Integer wrong = jdbc.queryForObject(
         "SELECT COUNT(*) FROM math_attempt WHERE variant_id = ? AND verdict = 'incorrect'", Integer.class, variantId);
     boolean canView = wrong != null && wrong >= 2;
+    variant = attachMistake(principal.childId(), variant);
     Map<String, Object> masteryChange = updateMastery(principal.childId(), variant, verdict, firstValid, hintUsed, today);
     Map<String, Object> challenge = null;
     if (challengeId != null && valid) {
@@ -361,6 +372,10 @@ public class MathService {
     }
     if (firstValid && "incorrect".equals(verdict)) {
       archiveMistake(principal.childId(), variant, today);
+      variant = attachMistake(principal.childId(), loadVariant(principal.childId(), variantId));
+      if (masteryChange == null) {
+        masteryChange = updateMastery(principal.childId(), variant, verdict, firstValid, hintUsed, today);
+      }
     }
     Map<String, Object> checkIn = checkInService.recompute(principal.childId(), today);
     String feedback = switch (verdict) {
@@ -396,7 +411,11 @@ public class MathService {
     jdbc.update(
         "UPDATE math_session SET unlocked_at = COALESCE(unlocked_at, now()), unlock_reason = COALESCE(unlock_reason, ?), stage = 'explain', version = version + 1, updated_at = now() WHERE id = ?",
         reason, session.get("id"));
-    return unlockPayload(loadSession(principal.childId(), String.valueOf(session.get("id"))), reason);
+    Map<String, Object> unlocked = loadSession(principal.childId(), String.valueOf(session.get("id")));
+    if (!"independent_correct".equals(reason)) {
+      archiveSessionIfNeeded(principal.childId(), unlocked, Times.businessDate(clock), false);
+    }
+    return unlockPayload(unlocked, reason);
   }
 
   private Map<String, Object> unlockPayload(Map<String, Object> session, String reason) {
@@ -596,6 +615,102 @@ public class MathService {
     return n != null && n > 0;
   }
 
+  public Map<String, Object> createMistakeVariant(String childId, Map<String, Object> mistake, String origin) {
+    String mistakeId = String.valueOf(mistake.get("id"));
+    List<Map<String, Object>> existing = jdbc.queryForList(
+        "SELECT fingerprint FROM math_practice_variant WHERE mistake_id = ? AND deleted_at IS NULL", mistakeId);
+    AIResult<Map<String, Object>> result = runAi(AITaskType.VARIANT_GENERATE, origin + " mistake=" + mistakeId);
+    Map<String, Object> spec = MathBank.daily();
+    if (result.status() == AIStatus.OK && result.value() != null && result.value().get("items") instanceof List<?> items) {
+      for (Object item : items) {
+        if (item instanceof Map<?, ?> map) {
+          Map<String, Object> candidate = cast(map);
+          String fingerprint = Hashes.sha256Hex(String.valueOf(candidate.get("question")));
+          boolean used = existing.stream().anyMatch(row -> fingerprint.equals(String.valueOf(row.get("fingerprint")).trim()));
+          if (!used) {
+            spec = candidate;
+            break;
+          }
+        }
+      }
+    }
+    String sourceSession = null;
+    if ("math_session".equals(String.valueOf(mistake.get("source_kind")))) {
+      String candidate = String.valueOf(mistake.get("source_question_id"));
+      Integer exists = jdbc.queryForObject("SELECT COUNT(*) FROM math_session WHERE id = ?", Integer.class, candidate);
+      if (exists != null && exists > 0) {
+        sourceSession = candidate;
+      }
+    }
+    return insertVariant(childId, sourceSession, mistakeId, origin, spec, result.status() != AIStatus.OK);
+  }
+
+  private Map<String, Object> attachMistake(String childId, Map<String, Object> variant) {
+    if (variant.get("mistake_id") != null) {
+      return variant;
+    }
+    String sourceId = variant.get("source_session_id") == null
+        ? String.valueOf(variant.get("id")) : String.valueOf(variant.get("source_session_id"));
+    List<Map<String, Object>> mistakes = jdbc.queryForList(
+        "SELECT id FROM mistake_entry WHERE child_id = ? AND source_question_id = ?", childId, sourceId);
+    if (mistakes.isEmpty() && variant.get("id") != null) {
+      mistakes = jdbc.queryForList(
+          "SELECT id FROM mistake_entry WHERE child_id = ? AND source_question_id = ?", childId, variant.get("id"));
+    }
+    if (!mistakes.isEmpty()) {
+      jdbc.update("UPDATE math_practice_variant SET mistake_id = ? WHERE id = ?", mistakes.getFirst().get("id"), variant.get("id"));
+      return loadVariant(childId, String.valueOf(variant.get("id")));
+    }
+    return variant;
+  }
+
+  private String mistakeIdForSession(String childId, String sessionId) {
+    List<Map<String, Object>> rows = jdbc.queryForList(
+        "SELECT id FROM mistake_entry WHERE child_id = ? AND source_question_id = ?", childId, sessionId);
+    return rows.isEmpty() ? null : String.valueOf(rows.getFirst().get("id"));
+  }
+
+  private void linkMistakeToSessionVariants(String childId, String sessionId) {
+    String mistakeId = mistakeIdForSession(childId, sessionId);
+    if (mistakeId != null) {
+      jdbc.update("UPDATE math_practice_variant SET mistake_id = ? WHERE source_session_id = ? AND mistake_id IS NULL",
+          mistakeId, sessionId);
+    }
+  }
+
+  private void archiveSessionIfNeeded(String childId, Map<String, Object> session, LocalDate today, boolean independentCorrect) {
+    if (independentCorrect || "independent_correct".equals(String.valueOf(session.get("unlock_reason")))) {
+      return;
+    }
+    boolean needsReview = session.get("unlocked_at") != null
+        && !"independent_correct".equals(String.valueOf(session.get("unlock_reason")));
+    int hintLevel = session.get("hint_level") == null ? 0 : ((Number) session.get("hint_level")).intValue();
+    int validAttempts = session.get("valid_attempts") == null ? 0 : ((Number) session.get("valid_attempts")).intValue();
+    boolean completedWithoutVerify = "COMPLETED".equals(session.get("status"))
+        && !"independent_correct".equals(String.valueOf(session.get("unlock_reason")));
+    if (!needsReview && !completedWithoutVerify && hintLevel < 2 && validAttempts < 1) {
+      return;
+    }
+    String sessionId = String.valueOf(session.get("id"));
+    Integer exists = jdbc.queryForObject(
+        "SELECT COUNT(*) FROM mistake_entry WHERE child_id = ? AND source_question_id = ?", Integer.class, childId, sessionId);
+    String mastery = (hintLevel >= 2 || needsReview) ? "review" : "pending";
+    if (exists != null && exists > 0) {
+      jdbc.update(
+          "UPDATE mistake_entry SET mastery = CASE WHEN mastery = 'mastered' THEN mastery ELSE ? END, last_practice_at = now(), updated_at = now() WHERE child_id = ? AND source_question_id = ?",
+          mastery, childId, sessionId);
+      return;
+    }
+    jdbc.update(
+        """
+        INSERT INTO mistake_entry (id, child_id, source_question_id, source_kind, summary, tags, difficulty_point, mastery, archived_date)
+        VALUES (?,?,?,?,?,?::jsonb,?,?,?)
+        """,
+        Ulids.next(), childId, sessionId, "math_session", session.get("question_text"),
+        session.get("knowledge_tags") == null ? "[\"平均分\"]" : String.valueOf(session.get("knowledge_tags")),
+        session.get("difficulty_point"), mastery, java.sql.Date.valueOf(today));
+  }
+
   private Map<String, Object> updateMastery(String childId, Map<String, Object> variant, String verdict, boolean firstValid,
                                             boolean hintUsed, LocalDate today) {
     if (variant.get("mistake_id") == null || !firstValid) {
@@ -648,6 +763,9 @@ public class MathService {
         """,
         Ulids.next(), childId, sourceId, variant.get("origin"), variant.get("question"),
         jsons.write(List.of("平均分")), java.sql.Date.valueOf(today));
+    String mistakeId = jdbc.queryForObject(
+        "SELECT id FROM mistake_entry WHERE child_id = ? AND source_question_id = ?", String.class, childId, sourceId);
+    jdbc.update("UPDATE math_practice_variant SET mistake_id = ? WHERE id = ?", mistakeId, variant.get("id"));
   }
 
   @SuppressWarnings("unchecked")
@@ -657,7 +775,8 @@ public class MathService {
   }
 
   private Map<String, Object> loadSession(String childId, String id) {
-    List<Map<String, Object>> rows = jdbc.queryForList("SELECT * FROM math_session WHERE id = ? AND child_id = ?", id, childId);
+    List<Map<String, Object>> rows = jdbc.queryForList(
+        "SELECT * FROM math_session WHERE id = ? AND child_id = ? AND deleted_at IS NULL", id, childId);
     if (rows.isEmpty()) {
       throw ApiException.notFound();
     }
@@ -673,7 +792,8 @@ public class MathService {
   }
 
   private Map<String, Object> loadVariant(String childId, String id) {
-    List<Map<String, Object>> rows = jdbc.queryForList("SELECT * FROM math_practice_variant WHERE id = ? AND child_id = ?", id, childId);
+    List<Map<String, Object>> rows = jdbc.queryForList(
+        "SELECT * FROM math_practice_variant WHERE id = ? AND child_id = ? AND deleted_at IS NULL", id, childId);
     if (rows.isEmpty()) {
       throw ApiException.notFound();
     }

@@ -8,6 +8,8 @@ target/
 *.log
 .DS_Store
 media-data/
+deploy/local/.env
+deploy/local/.codex-auth/
 /tmp/
 *.swp
 .factorypath
