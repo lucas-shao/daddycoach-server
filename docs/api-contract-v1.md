@@ -102,6 +102,7 @@
 | 415 | `UNSUPPORTED_MEDIA_TYPE` | 文件实际格式不在白名单 |
 | 422 | `VALIDATION_FAILED` | 字段校验失败，见 `errors` |
 | 422 | `OUTLIER_CONFIRM_REQUIRED` | 成绩超过软阈值或 PB 3 倍，需二次确认，`data.confirmToken` |
+| 422 | `TIME_ANOMALY_CONFIRM_REQUIRED` | 离线活动记录完成时间存在偏差，需端云二次确认，`data.confirmToken` |
 | 422 | `VALUE_EXCEEDS_HARD_LIMIT` | 超过硬上限（分钟 1,440 / 次数 99,999） |
 | 422 | `QUESTION_INCOMPLETE` | 题意不完整 |
 | 422 | `AUDIO_INVALID` | 录音无效（过短、无法解码、超时长） |
@@ -1050,7 +1051,7 @@ PUT 需带 `version`；二次提醒开启时必须晚于首次。
   },
   "checkIn": { "status": "completed", "plannedCount": 3, "completedCount": 3, "checkedInAt": "2026-12-23T19:46:00+08:00", "streakDays": 5, "version": 6 },
   "optionalAssignment": { "id": "01J...", "assignedItemIds": ["01J..."], "startedItemIds": [], "swapRemaining": 0, "swapUsed": true, "locked": true, "version": 3, "replacementHistory": [ { "fromItemId": "01J...", "toItemId": "01J...", "at": "2026-12-23T18:35:00+08:00" } ] },
-  "incompleteReasons": [ { "id": "01J...", "targetItemIds": ["01J..."], "status": "active" } ],
+  "incompleteReasons": [ { "id": "01J...", "targetItemIds": ["01J..."], "status": "active", "version": 1 } ],
   "challenge": { "available": true, "total": 2, "completed": 1 },
   "resume": { "mathSessionId": "01J...", "stage": "try" }
 }
@@ -1137,12 +1138,12 @@ PUT 需带 `version`；二次提醒开启时必须晚于首次。
 
 #### POST `/activity-records` — D
 ```json
-{ "activityTypeId": "01J...", "value": 128, "completedAt": "2026-12-23T18:46:00+08:00", "offline": false, "outlierConfirmToken": null, "planItemId": null }
+{ "activityTypeId": "01J...", "value": 128, "completedAt": "2026-12-23T18:46:00+08:00", "offline": false, "outlierConfirmToken": null, "timeAnomalyConfirmToken": null, "useServerTime": false, "planItemId": null }
 ```
 - `value`：次数/分钟项目为正整数；仅完成项目省略。
 - 超过软阈值，或已有 ≥3 条记录且本次 > 历史 PB × 3：首次返回 `422 OUTLIER_CONFIRM_REQUIRED`，`data` 含 `confirmToken` 与提示文案；带 `outlierConfirmToken` 重提即保存并记 `outlierConfirmed = true`。
 - 超过硬上限：`422 VALUE_EXCEEDS_HARD_LIMIT`。
-- 离线记录 `offline: true` 时校验原始完成时间偏差，异常进入待确认，不直接计入历史打卡或 PB。
+- 离线记录 `offline: true` 时校验原始完成时间偏差（超前服务端 >10 分钟、早于服务端业务日 7 天前、或跨业务日且时间偏差 >15 分钟）：首次未带有效 `timeAnomalyConfirmToken` 返回 `422 TIME_ANOMALY_CONFIRM_REQUIRED`，`data` 含 `{ "confirmToken", "clientCompletedAt", "serverNow", "suggestedBusinessDate", "reason": "CLOCK_FUTURE" | "CLOCK_TOO_OLD" | "CROSS_DAY_SKEW", "message": "这条离线记录的时间看起来不太对，请确认后再保存" }`，**不落库**且不计入历史打卡或 PB。客户端经用户确认后，使用**新 `Idempotency-Key`** 并携带 `timeAnomalyConfirmToken`（可选 `useServerTime: true` 改用服务端当前时间，否则按 `suggestedBusinessDate` 归日）重新提交；令牌 15 分钟有效、单次使用且绑定 `(childId, activityTypeId, value)`。
 - 不支持补录前一天成绩。
 
 响应至少包含 `record, personalBest, breakthroughEvent?, checkIn, affectedTasks, celebration?`：
@@ -1221,9 +1222,12 @@ PUT 需带 `version`；二次提醒开启时必须晚于首次。
 ### 5.5 画圈识别与数学教学（P3 / P4）
 
 #### POST `/recognitions` — D
-`multipart/form-data`：
-- `meta`（JSON）：`{ "subject": "math", "regions": [ { "order": 1, "mediaId": "01J...", "normalizedPath": [[0.1,0.2],[0.3,0.4]] } ] }`
-- 或直接附文件字段 `crop1`…`crop5`（与先调 `POST /media/uploads` 二选一，**推荐先上传拿 mediaId**）。
+统一支持两种提交编码（**推荐先调 `POST /media/uploads` 拿 `mediaId`，再直接用 `application/json` 提交**）：
+1. `application/json`（主推）：
+```json
+{ "subject": "math", "regions": [ { "order": 1, "mediaId": "01J...", "normalizedPath": [[0.1,0.2],[0.3,0.4]] } ], "retryOfJobId": null }
+```
+2. `multipart/form-data`（兼容）：表单字段 `meta` 放同结构 JSON（含可选 `retryOfJobId`）；若某个区域未传 `mediaId`，可附对应文件字段 `crop1`…`crop5` 由服务端代存私有媒体。
 
 数学 1 个区域，英文 1–5 个。返回 `202 { "recognitionId": "01J...", "jobId": "01J...", "status": "queued" }`。
 
@@ -1501,10 +1505,10 @@ AI 不可用时 `status: "failed"`，`ai: { "status": "degraded", "reason": "AI_
 ```
 失败示例：
 ```json
-{ "jobId": "01J...", "jobType": "MATH_TURN", "status": "failed", "degraded": true, "result": null,
+{ "jobId": "01J...", "jobType": "MATH_GUIDE", "status": "failed", "degraded": true, "result": null,
   "failureReason": "AI_LOGIN_REQUIRED", "fallback": { "action": "manual_confirm", "message": "暂时无法生成引导，可以先写下你的想法，或请爸爸帮忙" } }
 ```
-仅原授权主体可查，其他人 `404`。
+仅原授权主体可查，其他人 `404`。`jobType` 枚举统一与 §8.2 对齐（`RECOGNITION_OCR`、`MATH_GUIDE`、`VARIANT_GENERATE`、`ENGLISH_EXTRACT`、`ENGLISH_FEEDBACK`、`DAILY_GREETING`、`REPORT_SUMMARY`、`DAD_NOTE_TRANSCODE`，不再使用 `MATH_TURN`），成功时 `result` 形状：`RECOGNITION_OCR` → `{ "recognitionId" }`、`MATH_GUIDE` → `{ "sessionId", "turnId" }`、`VARIANT_GENERATE` → `{ "sessionId?", "mistakeId?", "variantIds": [...] }`、`DAD_NOTE_TRANSCODE` → `{ "audioKey", "mediaId", "durationSec", "status": "ready" }`。
 
 ### 5.10 健康检查（**技术补充**）
 
@@ -1624,7 +1628,7 @@ codex exec --skip-git-repo-check --ephemeral --sandbox read-only \
 | 9 | 底部「成长记录」落点 | entries 待确认 1 | 纯前端导航问题，不影响接口；默认进 G01 日历 |
 | 10 | `MathSession.status` 其余取值 | PRD 只定义 `IN_PROGRESS` | 补充 `COMPLETED`、`ABANDONED`（重新开始） |
 | 11 | 换题保留期限 | PRD 说「保留在当日记录中」 | `IN_PROGRESS` 会话当日可从 M01「继续上次」恢复；跨日按 4.7 保留未完成会话，180 天后随学习详情清理 |
-| 12 | 上传编码 | PRD `POST /recognitions` 未写格式 | 推荐先 `POST /media/uploads` 拿 `mediaId`，再 JSON 提交识别 |
+| 12 | 上传编码 | PRD `POST /recognitions` 未写格式 | §5.5 主推 `application/json`（先 `POST /media/uploads` 拿 `mediaId`），同时兼容 `multipart/form-data`（`meta` + 可选 `crop1`…`crop5`） |
 | 13 | 昵称长度 | PRD 未规定 | 1–12 字素 |
 | 14 | 阶段划分 | PRD 6.6 为 0–8 阶段，2.2 为 P0/P1 | 第 5 章按 6.6 阶段标注；P1 功能（素材管理、趣味加分项、计时器）不阻塞试跑 |
 

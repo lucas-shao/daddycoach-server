@@ -18,19 +18,25 @@ import me.daddycoach.security.AuthPrincipal;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 
 @Service
 public class ActivityService {
   private final JdbcTemplate jdbc;
   private final Clock clock;
   private final CheckInService checkInService;
+  private final TransactionTemplate requiresNew;
   private final Map<String, Confirm> confirms = new ConcurrentHashMap<>();
 
-  public ActivityService(JdbcTemplate jdbc, Clock clock, CheckInService checkInService) {
+  public ActivityService(JdbcTemplate jdbc, Clock clock, CheckInService checkInService,
+                         PlatformTransactionManager transactionManager) {
     this.jdbc = jdbc;
     this.clock = clock;
     this.checkInService = checkInService;
+    this.requiresNew = new TransactionTemplate(transactionManager);
+    this.requiresNew.setPropagationBehavior(org.springframework.transaction.TransactionDefinition.PROPAGATION_REQUIRES_NEW);
   }
 
   @Transactional
@@ -40,12 +46,39 @@ public class ActivityService {
     Map<String, Object> type = type(principal.familyId(), typeId);
     Integer value = body.get("value") == null ? null : ((Number) body.get("value")).intValue();
     validateValue(type, value, body.get("outlierConfirmToken") == null ? null : String.valueOf(body.get("outlierConfirmToken")), principal.childId());
-    Instant completedAt = body.get("completedAt") == null
+    boolean offline = Boolean.TRUE.equals(body.get("offline")) || "true".equalsIgnoreCase(String.valueOf(body.get("offline")));
+    boolean useServerTime = Boolean.TRUE.equals(body.get("useServerTime")) || "true".equalsIgnoreCase(String.valueOf(body.get("useServerTime")));
+    Instant clientCompletedAt = body.get("completedAt") == null
         ? clock.instant()
         : java.time.OffsetDateTime.parse(normalizeInstant(String.valueOf(body.get("completedAt")))).toInstant();
-    LocalDate businessDate = completedAt.atZone(Times.SHANGHAI).toLocalDate();
+    Instant completedAt = clientCompletedAt;
     LocalDate today = Times.businessDate(clock);
-    if (businessDate.isBefore(today)) {
+    LocalDate businessDate = completedAt.atZone(Times.SHANGHAI).toLocalDate();
+    if (offline) {
+      TimeAnomaly anomaly = detectAnomaly(clientCompletedAt, today);
+      if (anomaly != null) {
+        String token = body.get("timeAnomalyConfirmToken") == null ? null : String.valueOf(body.get("timeAnomalyConfirmToken"));
+        if (token == null || token.isBlank() || "null".equals(token) || !consumeTimeToken(token, principal.childId(), typeId, value)) {
+          String issued = issueTimeToken(principal.childId(), typeId, value, clientCompletedAt, anomaly);
+          throw new ApiException(org.springframework.http.HttpStatus.UNPROCESSABLE_ENTITY, "TIME_ANOMALY_CONFIRM_REQUIRED",
+              "这条离线记录的时间看起来不太对，请确认后再保存",
+              Map.of(
+                  "confirmToken", issued,
+                  "clientCompletedAt", Times.format(clientCompletedAt),
+                  "serverNow", Times.format(clock.instant()),
+                  "suggestedBusinessDate", anomaly.suggestedBusinessDate.toString(),
+                  "reason", anomaly.reason,
+                  "message", "这条离线记录的时间看起来不太对，请确认后再保存"));
+        }
+        if (useServerTime) {
+          completedAt = clock.instant();
+          businessDate = today;
+        } else {
+          businessDate = anomaly.suggestedBusinessDate;
+        }
+      }
+    }
+    if (!offline && businessDate.isBefore(today)) {
       throw ApiException.conflict("DATE_ROLLED_OVER", "本期不支持补录前一天成绩", null);
     }
     if (businessDate.isAfter(today)) {
@@ -399,9 +432,59 @@ public class ActivityService {
     return raw + "+08:00";
   }
 
+  private TimeAnomaly detectAnomaly(Instant clientCompletedAt, LocalDate serverBusinessDate) {
+    Instant serverNow = clock.instant();
+    if (clientCompletedAt.isAfter(serverNow.plus(10, java.time.temporal.ChronoUnit.MINUTES))) {
+      return new TimeAnomaly("CLOCK_FUTURE", serverBusinessDate);
+    }
+    Instant tooOldBefore = Times.startOfDay(serverBusinessDate.minusDays(7));
+    if (clientCompletedAt.isBefore(tooOldBefore)) {
+      return new TimeAnomaly("CLOCK_TOO_OLD", serverBusinessDate);
+    }
+    LocalDate clientDate = clientCompletedAt.atZone(Times.SHANGHAI).toLocalDate();
+    long skewMinutes = Math.abs(java.time.Duration.between(clientCompletedAt, serverNow).toMinutes());
+    if (!clientDate.equals(serverBusinessDate) && skewMinutes > 15) {
+      return new TimeAnomaly("CROSS_DAY_SKEW", serverBusinessDate);
+    }
+    return null;
+  }
+
+  private String issueTimeToken(String childId, String typeId, Integer value, Instant clientCompletedAt, TimeAnomaly anomaly) {
+    String token = UUID.randomUUID().toString();
+    requiresNew.executeWithoutResult(status -> jdbc.update(
+        """
+        INSERT INTO time_anomaly_token (token, child_id, activity_type_id, value, client_completed_at, suggested_business_date, reason, expires_at)
+        VALUES (?,?,?,?,?,?,?,?)
+        """,
+        token, childId, typeId, value, java.sql.Timestamp.from(clientCompletedAt),
+        java.sql.Date.valueOf(anomaly.suggestedBusinessDate), anomaly.reason,
+        java.sql.Timestamp.from(clock.instant().plus(15, java.time.temporal.ChronoUnit.MINUTES))));
+    return token;
+  }
+
+  private boolean consumeTimeToken(String token, String childId, String typeId, Integer value) {
+    List<Map<String, Object>> rows = jdbc.queryForList(
+        "SELECT * FROM time_anomaly_token WHERE token = ? AND consumed_at IS NULL AND expires_at > ?",
+        token, java.sql.Timestamp.from(clock.instant()));
+    if (rows.isEmpty()) {
+      return false;
+    }
+    Map<String, Object> row = rows.getFirst();
+    Integer storedValue = row.get("value") == null ? null : ((Number) row.get("value")).intValue();
+    boolean valueMatch = (storedValue == null && value == null) || (storedValue != null && storedValue.equals(value));
+    if (!childId.equals(row.get("child_id")) || !typeId.equals(row.get("activity_type_id")) || !valueMatch) {
+      return false;
+    }
+    jdbc.update("UPDATE time_anomaly_token SET consumed_at = ? WHERE token = ?",
+        java.sql.Timestamp.from(clock.instant()), token);
+    return true;
+  }
+
   private record Confirm(String childId, String typeId, int value) {
     boolean matches(String c, String t, int v) {
       return childId.equals(c) && typeId.equals(t) && value == v;
     }
   }
+
+  private record TimeAnomaly(String reason, LocalDate suggestedBusinessDate) {}
 }

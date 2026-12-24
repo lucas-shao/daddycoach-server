@@ -230,20 +230,4 @@ public class DomainControllers {
     return ApiResponse.ok(Map.of("items", items, "assetsVersion", 1), RequestIds.current());
   }
 
-  @GetMapping("/jobs/{id}")
-  public ApiResponse<Map<String, Object>> job(@PathVariable String id) {
-    var p = AuthContext.require();
-    var rows = jdbc.queryForList("SELECT * FROM job WHERE id = ? AND principal_id = ?", id, p.principalId());
-    if (rows.isEmpty()) {
-      throw me.daddycoach.common.ApiException.notFound();
-    }
-    var row = rows.getFirst();
-    return ApiResponse.ok(Map.of(
-        "jobId", row.get("id"),
-        "jobType", row.get("job_type"),
-        "status", row.get("status"),
-        "degraded", row.get("degraded"),
-        "failureReason", row.get("failure_reason") == null ? "" : row.get("failure_reason")
-    ), RequestIds.current());
-  }
 }
