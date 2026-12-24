@@ -43,6 +43,9 @@ daddycoach:
   allowed-origins: ${DADDYCOACH_ALLOWED_ORIGINS:https://daddycoach.me,http://localhost,http://localhost:5173,http://127.0.0.1:5173}
   media-dir: ${DADDYCOACH_MEDIA_DIR:./media-data}
   media-hmac-secret: ${DADDYCOACH_MEDIA_HMAC_SECRET:${DADDYCOACH_MEDIA_SECRET:}}
+  media:
+    # Empty (default) returns relative playback paths. Production example: https://daddycoach.me
+    public-base-url: ${DADDYCOACH_MEDIA_PUBLIC_BASE_URL:}
   seed-enabled: ${DADDYCOACH_SEED_ENABLED:false}
   retention:
     enabled: ${DADDYCOACH_RETENTION_ENABLED:true}

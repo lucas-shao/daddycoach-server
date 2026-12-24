@@ -444,6 +444,8 @@ public class EnglishService {
     view.put("validity", row.get("validity"));
     view.put("accuracy", trusted ? row.get("accuracy") : null);
     view.put("recognizedText", row.get("recognized_text"));
+    view.put("alignment", jsons.parse(row.get("alignment")));
+    view.put("focusWords", jsons.parse(row.get("focus_words")));
     view.put("feedback", row.get("feedback"));
     view.put("recordingMediaId", row.get("recording_id"));
     return view;

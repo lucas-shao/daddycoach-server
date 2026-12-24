@@ -103,10 +103,22 @@ public class MathService {
     boolean unlocked = session.get("unlocked_at") != null;
     Map<String, Object> data = sessionView(session, unlocked);
     data.put("turns", turns(id, unlocked));
+    data.put("variants", publicVariantsForSession(id));
     if (unlocked) {
       data.put("solution", jsonMap(session.get("solution")));
     }
     return data;
+  }
+
+  public List<Map<String, Object>> publicVariantsForSession(String sessionId) {
+    List<Map<String, Object>> rows = jdbc.queryForList(
+        """
+        SELECT * FROM math_practice_variant
+        WHERE source_session_id = ? AND deleted_at IS NULL
+        ORDER BY created_at
+        """,
+        sessionId);
+    return rows.stream().map(this::variantPublic).toList();
   }
 
   public Map<String, Object> listSessions(AuthPrincipal principal, String status, String date) {
@@ -815,7 +827,7 @@ public class MathService {
     if (raw instanceof Map<?, ?> map) {
       return cast(map);
     }
-    return new LinkedHashMap<>(jsons.map(String.valueOf(raw)));
+    return new LinkedHashMap<>(jsons.map(raw));
   }
 
   private String blankToNull(Object value) {

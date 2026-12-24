@@ -91,7 +91,7 @@ public class JobService {
     }
     Map<String, Object> parsed = raw instanceof Map<?, ?> map
         ? cast(map)
-        : jsons.map(String.valueOf(raw));
+        : jsons.map(raw);
     return switch (jobType) {
       case "RECOGNITION_OCR" -> Map.of("recognitionId", parsed.get("recognitionId"));
       case "MATH_GUIDE" -> {
