@@ -1,0 +1,22 @@
+spring:
+  datasource:
+    url: ${DADDYCOACH_DB_URL:jdbc:postgresql://localhost:5432/daddycoach_test}
+    username: ${DADDYCOACH_DB_USER:daddycoach}
+    password: ${DADDYCOACH_DB_PASSWORD:daddycoach}
+
+daddycoach:
+  family-passphrase: ${DADDYCOACH_FAMILY_PASSPHRASE:test-family-passphrase}
+  child-nickname: 小朋友
+  cookie-secure: false
+  media-hmac-secret: test-media-hmac-secret-value
+  media-dir: ${java.io.tmpdir}/daddycoach-media-test
+  allowed-origins: http://localhost,https://daddycoach.me
+  public-base-url: http://localhost
+  ai:
+    adapter: mock
+    timeout-seconds: 2
+    concurrency: 2
+
+logging:
+  level:
+    me.daddycoach: INFO

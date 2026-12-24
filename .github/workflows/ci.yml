@@ -1,0 +1,40 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_DB: daddycoach_test
+          POSTGRES_USER: daddycoach
+          POSTGRES_PASSWORD: daddycoach
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U daddycoach -d daddycoach_test"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    env:
+      DADDYCOACH_DB_URL: jdbc:postgresql://localhost:5432/daddycoach_test
+      DADDYCOACH_DB_USER: daddycoach
+      DADDYCOACH_DB_PASSWORD: daddycoach
+      DADDYCOACH_FAMILY_PASSPHRASE: test-family-passphrase
+      DADDYCOACH_MEDIA_HMAC_SECRET: test-media-hmac-secret-value
+      DADDYCOACH_COOKIE_SECURE: "false"
+      DADDYCOACH_AI_ADAPTER: mock
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+          cache: maven
+      - name: Run tests
+        run: ./mvnw -B clean test

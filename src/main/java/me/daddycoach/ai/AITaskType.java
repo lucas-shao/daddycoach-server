@@ -1,0 +1,11 @@
+package me.daddycoach.ai;
+
+public enum AITaskType {
+  RECOGNITION_OCR,
+  MATH_GUIDE,
+  VARIANT_GENERATE,
+  ENGLISH_EXTRACT,
+  ENGLISH_FEEDBACK,
+  DAILY_GREETING,
+  REPORT_SUMMARY
+}
