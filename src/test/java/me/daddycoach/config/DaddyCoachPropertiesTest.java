@@ -16,4 +16,15 @@ class DaddyCoachPropertiesTest {
     props.getMedia().setPublicBaseUrl("https://daddycoach.me/");
     assertEquals("https://daddycoach.me/api/v1/media/abc/content?ticket=t", props.playbackUrl("abc", "t"));
   }
+
+  @Test
+  void mediaFfmpegPathsFallBackToDefaults() {
+    DaddyCoachProperties props = new DaddyCoachProperties();
+    assertEquals("ffmpeg", props.mediaFfmpegPath());
+    assertEquals("ffprobe", props.mediaFfprobePath());
+    props.getMedia().setFfmpegPath("/opt/ffmpeg");
+    props.getMedia().setFfprobePath("/opt/ffprobe");
+    assertEquals("/opt/ffmpeg", props.mediaFfmpegPath());
+    assertEquals("/opt/ffprobe", props.mediaFfprobePath());
+  }
 }

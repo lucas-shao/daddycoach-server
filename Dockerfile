@@ -12,7 +12,7 @@ RUN ./mvnw -B -DskipTests package
 
 FROM eclipse-temurin:21-jre-jammy
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends wget \
+    && apt-get install -y --no-install-recommends wget ffmpeg \
     && rm -rf /var/lib/apt/lists/* \
     && useradd --system --uid 10001 --create-home --home-dir /app daddycoach \
     && mkdir -p /var/lib/daddycoach/media \

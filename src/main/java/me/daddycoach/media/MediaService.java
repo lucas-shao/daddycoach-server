@@ -31,11 +31,13 @@ public class MediaService {
   private final JdbcTemplate jdbc;
   private final DaddyCoachProperties props;
   private final Clock clock;
+  private final AudioTranscoder audioTranscoder;
 
-  public MediaService(JdbcTemplate jdbc, DaddyCoachProperties props, Clock clock) {
+  public MediaService(JdbcTemplate jdbc, DaddyCoachProperties props, Clock clock, AudioTranscoder audioTranscoder) {
     this.jdbc = jdbc;
     this.props = props;
     this.clock = clock;
+    this.audioTranscoder = audioTranscoder;
   }
 
   @Transactional
@@ -49,17 +51,40 @@ public class MediaService {
       if (bytes.length > MediaTypeDetector.maxBytes(purpose)) {
         throw new ApiException(HttpStatus.PAYLOAD_TOO_LARGE, "PAYLOAD_TOO_LARGE", "文件太大了，请换一个小一点的");
       }
-      MediaTypeDetector.Detected detected = MediaTypeDetector.detect(bytes);
+      MediaTypeDetector.Detected detected = MediaTypeDetector.detect(bytes, file.getContentType());
       if (!MediaTypeDetector.allowed(purpose, detected)) {
         throw new ApiException(HttpStatus.UNSUPPORTED_MEDIA_TYPE, "UNSUPPORTED_MEDIA_TYPE", "文件实际格式不在允许范围内");
       }
+      byte[] stored = bytes;
+      String storedMime = detected.mime();
+      if (MediaTypeDetector.isAudioPurpose(purpose)) {
+        String canonical = MediaTypeDetector.canonicalAudioMime(detected.mime());
+        if (canonical != null) {
+          storedMime = canonical;
+        }
+      }
       Integer durationMs = probeDurationMs(bytes, detected);
+      if (MediaTypeDetector.isAudioPurpose(purpose) && MediaTypeDetector.needsTranscode(detected)) {
+        AudioTranscoder.TranscodeResult transcoded = audioTranscoder.transcodeToM4a(bytes, detected.mime());
+        stored = transcoded.bytes();
+        storedMime = "audio/mp4";
+        durationMs = transcoded.durationMs();
+      } else if (MediaTypeDetector.isAudioPurpose(purpose) && (durationMs == null || durationMs <= 0)
+          && audioTranscoder.available()) {
+        Integer probed = audioTranscoder.probeDurationMs(stored, storedMime);
+        if (probed != null) {
+          durationMs = probed;
+        }
+      }
       validateDuration(purpose, durationMs);
+      if (MediaTypeDetector.needsTranscode(detected) && (durationMs == null || durationMs <= 0)) {
+        throw new ApiException(HttpStatus.UNPROCESSABLE_ENTITY, "AUDIO_INVALID", "录音时长不符合要求");
+      }
       String id = Ulids.next();
       String storageKey = principal.familyId() + "/" + id;
       Path dest = storagePath(storageKey);
       Files.createDirectories(dest.getParent());
-      Files.write(dest, bytes);
+      Files.write(dest, stored);
       Instant expires = expiryFor(purpose);
       String owner = principal.isDad() ? "dad" : "child";
       jdbc.update(
@@ -67,12 +92,12 @@ public class MediaService {
           INSERT INTO media_asset (id, family_id, child_id, storage_key, media_type, byte_size, duration_ms, owner, purpose, status, expires_at)
           VALUES (?,?,?,?,?,?,?,?,?,'ready',?)
           """,
-          id, principal.familyId(), principal.childId(), storageKey, detected.mime(), bytes.length, durationMs, owner, purpose,
+          id, principal.familyId(), principal.childId(), storageKey, storedMime, stored.length, durationMs, owner, purpose,
           expires == null ? null : java.sql.Timestamp.from(expires));
       Map<String, Object> data = new LinkedHashMap<>();
       data.put("mediaId", id);
       data.put("status", "ready");
-      data.put("mediaType", detected.mime());
+      data.put("mediaType", storedMime);
       data.put("expiresAt", expires == null ? null : Times.format(expires));
       if (durationMs != null) {
         data.put("durationSec", durationMs / 1000.0);
@@ -130,9 +155,11 @@ public class MediaService {
     try {
       long size = Files.size(path);
       String range = request.getHeader("Range");
+      String mediaType = String.valueOf(media.get("media_type"));
       response.setHeader("Accept-Ranges", "bytes");
       response.setHeader("Cache-Control", "private, no-store");
-      response.setContentType(String.valueOf(media.get("media_type")));
+      response.setHeader("Content-Type", mediaType);
+      response.setContentType(mediaType);
       long start = 0;
       long end = size - 1;
       if (range != null && range.startsWith("bytes=")) {

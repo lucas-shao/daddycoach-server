@@ -35,7 +35,7 @@ public class DadNoteService {
 
   public Map<String, Object> uploadAudio(AuthPrincipal principal, LocalDate date, MultipartFile file) {
     AuthService.requireDad(principal);
-    requireTomorrow(date);
+    requireTodayOrTomorrow(date);
     Map<String, Object> uploaded = mediaService.upload(principal, "DAD_NOTE_AUDIO", file);
     uploaded.put("audioKey", uploaded.get("mediaId"));
     return uploaded;
@@ -53,7 +53,7 @@ public class DadNoteService {
   @Transactional
   public Map<String, Object> put(AuthPrincipal principal, LocalDate date, Map<String, Object> body) {
     AuthService.requireDad(principal);
-    requireTomorrow(date);
+    requireTodayOrTomorrow(date);
     String content = body.get("content") == null ? null : String.valueOf(body.get("content")).trim();
     if (content != null && content.isEmpty()) {
       content = null;
@@ -82,9 +82,14 @@ public class DadNoteService {
     String contentType = content != null && audioKey != null ? "TEXT_VOICE" : (audioKey != null ? "VOICE" : "TEXT");
     boolean transcribe = props.isWhisperDeployed() && Boolean.TRUE.equals(body.get("transcribe"));
     List<Map<String, Object>> existing = jdbc.queryForList(
-        "SELECT * FROM dad_note WHERE child_id = ? AND target_date = ? AND revoked_at IS NULL",
+        """
+        SELECT * FROM dad_note
+        WHERE child_id = ? AND target_date = ? AND revoked_at IS NULL
+        ORDER BY updated_at DESC, created_at DESC, id DESC
+        """,
         principal.childId(), java.sql.Date.valueOf(date));
     int version = body.get("version") == null ? 0 : ((Number) body.get("version")).intValue();
+    boolean today = date.equals(Times.businessDate(clock));
     if (existing.isEmpty()) {
       if (version != 0) {
         throw ApiException.versionConflict(0, Times.businessDate(clock).toString(), null);
@@ -101,13 +106,15 @@ public class DadNoteService {
     } else {
       Map<String, Object> row = existing.getFirst();
       int current = ((Number) row.get("version")).intValue();
-      if (version != current) {
+      boolean replaceToday = today && version == 0;
+      if (version != current && !replaceToday) {
         throw ApiException.versionConflict(current, Times.businessDate(clock).toString(), view(row, true));
       }
       jdbc.update(
           """
           UPDATE dad_note SET content_type=?, content=?, audio_media_id=?, duration_sec=?, transcribe=?, transcript=NULL,
-            transcript_status=?, version=version+1, updated_at=now(), audio_expires_at=?
+            transcript_status=?, version=version+1, updated_at=now(), published_at=now(),
+            read_at=NULL, played_at=NULL, audio_expires_at=?
           WHERE id=?
           """,
           contentType, content, audioKey, duration, transcribe, transcribe ? "pending" : "none",
@@ -119,7 +126,7 @@ public class DadNoteService {
   @Transactional
   public void delete(AuthPrincipal principal, LocalDate date, Integer version) {
     AuthService.requireDad(principal);
-    requireTomorrow(date);
+    requireTodayOrTomorrow(date);
     List<Map<String, Object>> existing = jdbc.queryForList(
         "SELECT * FROM dad_note WHERE child_id = ? AND target_date = ? AND revoked_at IS NULL",
         principal.childId(), java.sql.Date.valueOf(date));
@@ -168,7 +175,11 @@ public class DadNoteService {
 
   private Map<String, Object> loadActive(String childId, LocalDate date, boolean dad) {
     List<Map<String, Object>> rows = jdbc.queryForList(
-        "SELECT * FROM dad_note WHERE child_id = ? AND target_date = ? AND revoked_at IS NULL",
+        """
+        SELECT * FROM dad_note
+        WHERE child_id = ? AND target_date = ? AND revoked_at IS NULL
+        ORDER BY updated_at DESC, created_at DESC, id DESC
+        """,
         childId, java.sql.Date.valueOf(date));
     if (rows.isEmpty()) {
       return null;
@@ -212,13 +223,16 @@ public class DadNoteService {
     view.put("readAt", ts(row.get("read_at")));
     view.put("playedAt", ts(row.get("played_at")));
     view.put("version", row.get("version"));
-    view.put("editable", dad && LocalDate.parse(row.get("target_date").toString()).equals(Times.businessDate(clock).plusDays(1)));
+    LocalDate target = LocalDate.parse(row.get("target_date").toString());
+    LocalDate today = Times.businessDate(clock);
+    view.put("editable", dad && (target.equals(today) || target.equals(today.plusDays(1))));
     return view;
   }
 
-  private void requireTomorrow(LocalDate date) {
-    if (!date.equals(Times.businessDate(clock).plusDays(1))) {
-      throw ApiException.conflict("DATE_ROLLED_OVER", "只能给明天留言", Map.of("serverBusinessDate", Times.businessDate(clock).toString()));
+  private void requireTodayOrTomorrow(LocalDate date) {
+    LocalDate today = Times.businessDate(clock);
+    if (!date.equals(today) && !date.equals(today.plusDays(1))) {
+      throw ApiException.conflict("DATE_ROLLED_OVER", "只能给今天或明天留言", Map.of("serverBusinessDate", today.toString()));
     }
   }
 

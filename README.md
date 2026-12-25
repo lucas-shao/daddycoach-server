@@ -48,4 +48,5 @@ bash deploy/local/down.sh
 | `DADDYCOACH_MEDIA_DIR` | 私密媒体目录 |
 | `DADDYCOACH_MEDIA_HMAC_SECRET` | 播放签名密钥 |
 | `DADDYCOACH_AI_ADAPTER` | `codex` 或 `mock` |
+| `DADDYCOACH_FFMPEG_PATH` / `DADDYCOACH_FFPROBE_PATH` | WebM/OGG 转码与时长探测，默认 `ffmpeg` / `ffprobe` |
 | `DADDYCOACH_COOKIE_SECURE` | 生产默认 `true` |
