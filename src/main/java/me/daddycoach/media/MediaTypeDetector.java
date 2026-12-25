@@ -107,8 +107,12 @@ public final class MediaTypeDetector {
     if (detected == null) {
       return false;
     }
-    String mime = canonicalAudioMime(detected.mime());
-    return mime != null && TRANSCODE_AUDIO_MIMES.contains(mime);
+    return needsTranscodeMime(detected.mime());
+  }
+
+  public static boolean needsTranscodeMime(String mime) {
+    String canonical = canonicalAudioMime(mime);
+    return canonical != null && TRANSCODE_AUDIO_MIMES.contains(canonical);
   }
 
   public static boolean iosCompatible(String mime) {

@@ -1,0 +1,56 @@
+package me.daddycoach.report;
+
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import java.util.List;
+import java.util.Map;
+import org.junit.jupiter.api.Test;
+
+class ReportSummariesTest {
+  @Test
+  void restDayDoesNotClaimPracticeOrMathStuckPoints() {
+    Map<String, Object> facts = Map.of(
+        "checkInSummary", Map.of("status", "rest", "plannedCount", 0, "completedCount", 0),
+        "mathSummary", Map.of("sessions", 0),
+        "englishSummary", Map.of("distinctSentences", 0),
+        "activitySummary", List.of());
+    Map<String, Object> grounded = ReportSummaries.ground(
+        facts,
+        "今天按计划完成了练习，数学上还在练习平均分。",
+        List.of(Map.of("text", "可以再看看今天的数学卡点。", "factRefs", List.of(1))));
+    String blob = grounded.get("summary") + " " + grounded.get("attentionItems");
+    assertFalse(blob.contains("按计划完成了练习"));
+    assertFalse(blob.contains("平均分"));
+    assertFalse(blob.contains("数学卡点"));
+    assertTrue(String.valueOf(grounded.get("summary")).contains("休息日"));
+  }
+
+  @Test
+  void activeDayWithoutMathOmitsFabricatedMathStuckPoints() {
+    Map<String, Object> facts = Map.of(
+        "checkInSummary", Map.of("status", "completed", "plannedCount", 2, "completedCount", 2),
+        "mathSummary", Map.of("sessions", 0),
+        "englishSummary", Map.of("distinctSentences", 0),
+        "activitySummary", List.of(Map.of("name", "跳绳", "value", 86, "unit", "个")));
+    Map<String, Object> generated = ReportSummaries.fromFacts(facts);
+    String blob = generated.get("summary") + " " + generated.get("attentionItems");
+    assertTrue(String.valueOf(generated.get("summary")).contains("按计划完成了练习"));
+    assertFalse(blob.contains("平均分"));
+    assertFalse(blob.contains("数学卡点"));
+  }
+
+  @Test
+  void activeDayWithMathKeepsGroundedMathFacts() {
+    Map<String, Object> facts = Map.of(
+        "checkInSummary", Map.of("status", "partial", "plannedCount", 2, "completedCount", 1),
+        "mathSummary", Map.of("sessions", 2, "firstIndependentCorrectRate", 0.5),
+        "englishSummary", Map.of("distinctSentences", 0),
+        "activitySummary", List.of());
+    Map<String, Object> generated = ReportSummaries.fromFacts(facts);
+    String summary = String.valueOf(generated.get("summary"));
+    assertTrue(summary.contains("数学练习了2次"));
+    assertTrue(summary.contains("独立首次正确率50%"));
+    assertFalse(summary.contains("平均分"));
+  }
+}

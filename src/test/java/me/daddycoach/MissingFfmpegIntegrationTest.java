@@ -9,10 +9,13 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import com.fasterxml.jackson.databind.ObjectMapper;
 import jakarta.servlet.http.Cookie;
 import java.util.UUID;
+import me.daddycoach.common.Ulids;
+import me.daddycoach.media.MediaService;
 import me.daddycoach.media.WavParserTest;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.http.MediaType;
@@ -36,6 +39,8 @@ class MissingFfmpegIntegrationTest {
   @Autowired MockMvc mvc;
   @Autowired ObjectMapper mapper;
   @Autowired JdbcTemplate jdbc;
+  @Autowired MediaService mediaService;
+  @Value("${daddycoach.media-dir}") String mediaDir;
 
   @BeforeEach
   void reset() {
@@ -73,6 +78,31 @@ class MissingFfmpegIntegrationTest {
             .header("Idempotency-Key", UUID.randomUUID().toString()))
         .andExpect(status().isOk())
         .andExpect(jsonPath("$.data.mediaType").value("audio/wav"));
+  }
+
+  @Test
+  void startupBackfillSurvivesMissingFfmpeg() throws Exception {
+    String familyId = jdbc.queryForObject("SELECT family_id FROM child_profile", String.class);
+    String childId = jdbc.queryForObject("SELECT id FROM child_profile", String.class);
+    String id = Ulids.next();
+    String storageKey = familyId + "/" + id;
+    java.nio.file.Path dest = java.nio.file.Path.of(mediaDir).resolve(storageKey);
+    java.nio.file.Files.createDirectories(dest.getParent());
+    byte[] webm = new byte[32];
+    webm[0] = 0x1A;
+    webm[1] = 0x45;
+    webm[2] = (byte) 0xDF;
+    webm[3] = (byte) 0xA3;
+    java.nio.file.Files.write(dest, webm);
+    jdbc.update(
+        """
+        INSERT INTO media_asset (id, family_id, child_id, storage_key, media_type, byte_size, duration_ms, owner, purpose, status)
+        VALUES (?,?,?,?,?,?,?,?,?,'ready')
+        """,
+        id, familyId, childId, storageKey, "audio/webm", webm.length, 0, "dad", "DAD_NOTE_AUDIO");
+    org.junit.jupiter.api.Assertions.assertEquals(0, mediaService.backfillLegacyAudio());
+    org.junit.jupiter.api.Assertions.assertEquals(
+        "audio/webm", jdbc.queryForObject("SELECT media_type FROM media_asset WHERE id = ?", String.class, id));
   }
 
   private Session login() throws Exception {

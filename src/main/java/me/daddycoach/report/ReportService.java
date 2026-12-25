@@ -362,8 +362,10 @@ public class ReportService {
       out.put("attentionItems", List.of());
       return out;
     }
-    out.put("summary", result.value().get("summary"));
-    out.put("attentionItems", result.value().getOrDefault("attentionItems", List.of()));
+    Map<String, Object> grounded = ReportSummaries.ground(
+        facts, result.value().get("summary"), result.value().get("attentionItems"));
+    out.put("summary", grounded.get("summary"));
+    out.put("attentionItems", grounded.get("attentionItems"));
     return out;
   }
 

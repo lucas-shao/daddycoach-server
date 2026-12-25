@@ -1,10 +1,12 @@
 package me.daddycoach.ai;
 
+import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import me.daddycoach.report.ReportSummaries;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Component;
 
@@ -148,8 +150,11 @@ public class MockAIAdapter implements AIAdapter {
   }
 
   private Map<String, Object> report(String prompt) {
-    return Map.of(
-        "summary", "今天按计划完成了练习，数学上还在练习平均分。",
-        "attentionItems", List.of(Map.of("text", "可以再看看今天的数学卡点。", "factRefs", List.of(1))));
+    try {
+      Map<String, Object> facts = mapper.readValue(prompt, new TypeReference<Map<String, Object>>() {});
+      return ReportSummaries.fromFacts(facts);
+    } catch (Exception e) {
+      return ReportSummaries.fromFacts(Map.of());
+    }
   }
 }
