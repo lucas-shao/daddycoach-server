@@ -68,6 +68,30 @@ public class DaddyCoachProperties {
     return media.getPublicBaseUrl().trim();
   }
 
+  public String mediaFfmpegPath() {
+    if (media != null && media.getFfmpegPath() != null && !media.getFfmpegPath().isBlank()) {
+      return media.getFfmpegPath().trim();
+    }
+    if (ffmpegPath != null && !ffmpegPath.isBlank()) {
+      return ffmpegPath.trim();
+    }
+    return "ffmpeg";
+  }
+
+  public String mediaFfprobePath() {
+    if (media != null && media.getFfprobePath() != null && !media.getFfprobePath().isBlank()) {
+      return media.getFfprobePath().trim();
+    }
+    return "ffprobe";
+  }
+
+  public int mediaFfmpegTimeoutSeconds() {
+    if (media != null && media.getFfmpegTimeoutSeconds() > 0) {
+      return media.getFfmpegTimeoutSeconds();
+    }
+    return 30;
+  }
+
   public String playbackUrl(String mediaId, String ticket) {
     String path = "/api/v1/media/" + mediaId + "/content?ticket=" + ticket;
     String base = mediaPublicBaseUrl();
@@ -97,8 +121,17 @@ public class DaddyCoachProperties {
 
   public static class Media {
     private String publicBaseUrl = "";
+    private String ffmpegPath = "";
+    private String ffprobePath = "ffprobe";
+    private int ffmpegTimeoutSeconds = 30;
     public String getPublicBaseUrl() { return publicBaseUrl; }
     public void setPublicBaseUrl(String publicBaseUrl) { this.publicBaseUrl = publicBaseUrl; }
+    public String getFfmpegPath() { return ffmpegPath; }
+    public void setFfmpegPath(String ffmpegPath) { this.ffmpegPath = ffmpegPath; }
+    public String getFfprobePath() { return ffprobePath; }
+    public void setFfprobePath(String ffprobePath) { this.ffprobePath = ffprobePath; }
+    public int getFfmpegTimeoutSeconds() { return ffmpegTimeoutSeconds; }
+    public void setFfmpegTimeoutSeconds(int ffmpegTimeoutSeconds) { this.ffmpegTimeoutSeconds = ffmpegTimeoutSeconds; }
   }
 
   public static class Ai {

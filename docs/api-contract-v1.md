@@ -189,7 +189,7 @@ PRD 要求「家长验证」，未定义方式。**推荐默认**：爸爸在 iP
 |---|---|---|---|---|
 | `RECOGNITION_CROP` 圈选裁图 | JPEG、PNG、WebP、HEIC/HEIF | 10 MB | — | 去元数据、HEIC 转 JPEG、长边 ≤ 2048，24 小时内删除 |
 | `INCOMPLETE_REASON_VOICE` | M4A/AAC、WAV、CAF | 10 MB | 30 秒 | 校验时长，不转写 |
-| `DAD_NOTE_AUDIO` | M4A/MP4(AAC)、WebM(Opus)、OGG、WAV、MP3 | 20 MB | 60 秒（**推荐最短 1 秒**） | 统一转 M4A(AAC) |
+| `DAD_NOTE_AUDIO` | M4A/MP4(AAC)、WebM(Opus)、OGG、WAV、MP3、AAC | 20 MB | 60 秒（**推荐最短 1 秒**） | WebM/OGG 转 M4A(AAC)；iOS 可播格式原样保存 |
 | `ENGLISH_ATTEMPT_RECORDING` | M4A/AAC、WAV、CAF | 20 MB | 整句 30 秒 | 保留 7 天 |
 | `DAD_PHOTO`（P1） | JPEG、PNG、WebP、HEIC | 10 MB | — | 去元数据、生成缩略图 |
 | `DAD_VOICE_CLIP`（P1） | M4A、MP3、WAV | 10 MB | 30 秒 | 转统一播放格式 |
@@ -1427,7 +1427,7 @@ AI 不可用时 `status: "failed"`，`ai: { "status": "degraded", "reason": "AI_
 英文练习详情（原句、识别对比、可选准确度、授权录音引用）。
 
 #### POST `/dad-notes/{date}/audio` — F
-`multipart/form-data` 字段 `file`（H5 方案假设，采纳）。`{date}` 必须是服务端实际明天，否则 `409 DATE_ROLLED_OVER`。校验实际格式与时长，转 M4A(AAC)。同步完成返回：
+`multipart/form-data` 字段 `file`（H5 方案假设，采纳）。`{date}` 必须是服务端实际今天或明天，否则 `409 DATE_ROLLED_OVER`。校验实际格式与时长；`audio/webm` 与 `audio/ogg` 由服务端转码为 M4A(AAC)。同步完成返回：
 ```json
 { "audioKey": "01J...", "mediaId": "01J...", "durationSec": 12.4, "status": "ready" }
 ```
@@ -1455,7 +1455,7 @@ AI 不可用时 `status: "failed"`，`ai: { "status": "degraded", "reason": "AI_
 - `version`：首次创建传 `0`。
 - `contentType` 由服务端按内容判定。
 - 文字 trim 后按 Unicode 扩展字素计 1–120；皆空 `422 NOTE_EMPTY`；超长 `422 NOTE_TOO_LONG`。
-- 仅允许实际明天；跨日或版本冲突 `409`，不自动改期或覆盖。
+- 允许实际今天或明天；跨日 `409 DATE_ROLLED_OVER`。明天留言版本冲突 `409`。今天若已有有效留言（含种子数据），`version: 0` 视为重新发布并覆盖为最新内容，`GET /home` 立即返回该条。
 - 音频必须属于本家庭、用途为 `DAD_NOTE_AUDIO`、状态 `ready`。
 
 #### DELETE `/dad-notes/{date}?version=` — F
