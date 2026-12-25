@@ -142,6 +142,7 @@ class AudioTranscodeIntegrationTest {
 
   @Test
   void corruptWebmIsRejectedAsAudioInvalid() throws Exception {
+    assumeTrue(AudioFixture.ffmpegAvailable(), "ffmpeg is required to reject corrupt WebM via transcoding");
     Session dad = login();
     LocalDate tomorrow = LocalDate.now(ZoneId.of("Asia/Shanghai")).plusDays(1);
     mvc.perform(multipart("/api/v1/dad-notes/" + tomorrow + "/audio")
