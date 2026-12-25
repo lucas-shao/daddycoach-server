@@ -4,15 +4,20 @@ import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.temporal.ChronoUnit;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
+import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
 import me.daddycoach.auth.AuthService;
 import me.daddycoach.common.ApiException;
 import me.daddycoach.common.Hashes;
@@ -20,6 +25,8 @@ import me.daddycoach.common.Times;
 import me.daddycoach.common.Ulids;
 import me.daddycoach.config.DaddyCoachProperties;
 import me.daddycoach.security.AuthPrincipal;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
@@ -28,10 +35,13 @@ import org.springframework.web.multipart.MultipartFile;
 
 @Service
 public class MediaService {
+  private static final Logger log = LoggerFactory.getLogger(MediaService.class);
+
   private final JdbcTemplate jdbc;
   private final DaddyCoachProperties props;
   private final Clock clock;
   private final AudioTranscoder audioTranscoder;
+  private final ConcurrentHashMap<String, Object> mediaLocks = new ConcurrentHashMap<>();
 
   public MediaService(JdbcTemplate jdbc, DaddyCoachProperties props, Clock clock, AudioTranscoder audioTranscoder) {
     this.jdbc = jdbc;
@@ -125,6 +135,7 @@ public class MediaService {
     AuthService.requireDadOrDevice(principal);
     Map<String, Object> media = load(id);
     assertAccessible(principal, media);
+    media = ensurePlayableAudio(id);
     Instant expires = clock.instant().plus(props.getPlaybackTtlMinutes(), ChronoUnit.MINUTES);
     String ticket = sign(id, principal.principalId(), principal.kind().name(), expires);
     String url = props.playbackUrl(id, ticket);
@@ -148,6 +159,7 @@ public class MediaService {
       throw ApiException.unauthenticated();
     }
     assertAccessible(effective, media);
+    media = ensurePlayableAudio(id);
     Path path = storagePath((String) media.get("storage_key"));
     if (!Files.exists(path)) {
       throw ApiException.notFound();
@@ -222,6 +234,164 @@ public class MediaService {
 
   public Path storagePath(String storageKey) {
     return Path.of(props.getMediaDir()).resolve(storageKey).normalize();
+  }
+
+  public Map<String, Object> ensurePlayableAudio(String id) {
+    Map<String, Object> media = load(id);
+    if (!needsLegacyTranscode(media)) {
+      return media;
+    }
+    Object lock = mediaLocks.computeIfAbsent(id, key -> new Object());
+    synchronized (lock) {
+      media = load(id);
+      if (!needsLegacyTranscode(media)) {
+        return media;
+      }
+      transcodeLegacyAsset(media, true);
+      return load(id);
+    }
+  }
+
+  public int backfillLegacyAudio() {
+    if (!audioTranscoder.available()) {
+      log.warn("Skipping legacy audio backfill because ffmpeg is unavailable");
+      return 0;
+    }
+    List<Map<String, Object>> rows = jdbc.queryForList(
+        """
+        SELECT id, media_type FROM media_asset
+        WHERE deleted_at IS NULL AND status <> 'deleted'
+          AND (
+            media_type ILIKE 'audio/webm%'
+            OR media_type ILIKE 'audio/ogg%'
+            OR media_type ILIKE 'audio/opus%'
+            OR media_type ILIKE 'application/ogg%'
+          )
+        """);
+    int converted = 0;
+    for (Map<String, Object> row : rows) {
+      String id = String.valueOf(row.get("id"));
+      if (!MediaTypeDetector.needsTranscodeMime(String.valueOf(row.get("media_type")))) {
+        continue;
+      }
+      try {
+        Object lock = mediaLocks.computeIfAbsent(id, key -> new Object());
+        synchronized (lock) {
+          Map<String, Object> media = load(id);
+          if (!needsLegacyTranscode(media)) {
+            continue;
+          }
+          if (transcodeLegacyAsset(media, false)) {
+            converted++;
+          }
+        }
+      } catch (Exception e) {
+        log.warn("Legacy audio backfill failed for mediaId={}: {}", id, e.getMessage());
+      }
+    }
+    log.info("Legacy audio backfill converted {} of {} candidate assets", converted, rows.size());
+    return converted;
+  }
+
+  private boolean needsLegacyTranscode(Map<String, Object> media) {
+    if (media == null || "deleted".equals(media.get("status")) || media.get("deleted_at") != null) {
+      return false;
+    }
+    return MediaTypeDetector.needsTranscodeMime(String.valueOf(media.get("media_type")));
+  }
+
+  private boolean transcodeLegacyAsset(Map<String, Object> media, boolean failOnError) {
+    String id = String.valueOf(media.get("id"));
+    String storageKey = String.valueOf(media.get("storage_key"));
+    Path source = storagePath(storageKey);
+    if (!Files.exists(source)) {
+      if (failOnError) {
+        throw ApiException.notFound();
+      }
+      log.warn("Legacy audio file missing for mediaId={} storageKey={}", id, storageKey);
+      return false;
+    }
+    try {
+      byte[] original = Files.readAllBytes(source);
+      byte[] stored = original;
+      String storedMime = "audio/mp4";
+      Integer durationMs = durationMs(media);
+      if (Mp4DurationParser.looksLikeMp4(original)) {
+        if (durationMs == null || durationMs <= 0) {
+          durationMs = audioTranscoder.probeDurationMs(original, "audio/mp4");
+          if (durationMs == null || durationMs <= 0) {
+            durationMs = Mp4DurationParser.durationMs(original);
+          }
+        }
+      } else {
+        if (!audioTranscoder.available()) {
+          throw FfmpegAudioTranscoder.unavailable();
+        }
+        AudioTranscoder.TranscodeResult transcoded = audioTranscoder.transcodeToM4a(
+            original, String.valueOf(media.get("media_type")));
+        stored = transcoded.bytes();
+        storedMime = "audio/mp4";
+        durationMs = transcoded.durationMs();
+      }
+      String newStorageKey = rewrittenStorageKey(storageKey);
+      Path dest = storagePath(newStorageKey);
+      Files.createDirectories(dest.getParent());
+      atomicWrite(dest, stored);
+      jdbc.update(
+          """
+          UPDATE media_asset
+          SET media_type = ?, byte_size = ?, duration_ms = ?, storage_key = ?, updated_at = now()
+          WHERE id = ?
+          """,
+          storedMime, stored.length, durationMs, newStorageKey, id);
+      if (!newStorageKey.equals(storageKey)) {
+        Files.deleteIfExists(source);
+      }
+      return true;
+    } catch (ApiException e) {
+      throw e;
+    } catch (Exception e) {
+      log.warn("Failed to transcode legacy audio mediaId={}", id, e);
+      if (failOnError) {
+        throw new ApiException(HttpStatus.INTERNAL_SERVER_ERROR, "INTERNAL_ERROR", "读取媒体失败");
+      }
+      throw new IllegalStateException(e);
+    }
+  }
+
+  private static Integer durationMs(Map<String, Object> media) {
+    Object duration = media.get("duration_ms");
+    if (duration instanceof Number n) {
+      return n.intValue();
+    }
+    return null;
+  }
+
+  static String rewrittenStorageKey(String storageKey) {
+    if (storageKey == null) {
+      return storageKey;
+    }
+    String lower = storageKey.toLowerCase(Locale.ROOT);
+    for (String ext : List.of(".webm", ".ogg", ".opus", ".oga", ".weba")) {
+      if (lower.endsWith(ext)) {
+        return storageKey.substring(0, storageKey.length() - ext.length()) + ".m4a";
+      }
+    }
+    return storageKey;
+  }
+
+  private static void atomicWrite(Path dest, byte[] bytes) throws Exception {
+    Path tmp = dest.resolveSibling(dest.getFileName() + ".transcode-" + UUID.randomUUID());
+    try {
+      Files.write(tmp, bytes);
+      try {
+        Files.move(tmp, dest, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+      } catch (AtomicMoveNotSupportedException e) {
+        Files.move(tmp, dest, StandardCopyOption.REPLACE_EXISTING);
+      }
+    } finally {
+      Files.deleteIfExists(tmp);
+    }
   }
 
   private void assertAccessible(AuthPrincipal principal, Map<String, Object> media) {

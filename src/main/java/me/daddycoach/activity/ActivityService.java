@@ -106,17 +106,25 @@ public class ActivityService {
     LocalDate fromDate = from == null ? today.minusDays(30) : LocalDate.parse(from);
     LocalDate toDate = to == null ? today : LocalDate.parse(to);
     int lim = limit == null ? 20 : Math.min(limit, 100);
-    List<Map<String, Object>> items = jdbc.query(
-        """
+    StringBuilder sql = new StringBuilder("""
         SELECT * FROM activity_record
         WHERE child_id = ? AND deleted_at IS NULL AND business_date BETWEEN ? AND ?
-          AND (? IS NULL OR activity_type_id = ?)
-        ORDER BY completed_at DESC, server_seq DESC
-        LIMIT ?
-        """,
-        (rs, i) -> recordView(rs),
-        principal.childId(), java.sql.Date.valueOf(fromDate), java.sql.Date.valueOf(toDate), typeId, typeId, lim);
-    return Map.of("items", items, "nextCursor", null);
+        """);
+    List<Object> args = new ArrayList<>();
+    args.add(principal.childId());
+    args.add(java.sql.Date.valueOf(fromDate));
+    args.add(java.sql.Date.valueOf(toDate));
+    if (typeId != null && !typeId.isBlank()) {
+      sql.append(" AND activity_type_id = ?");
+      args.add(typeId);
+    }
+    sql.append(" ORDER BY completed_at DESC, server_seq DESC LIMIT ?");
+    args.add(lim);
+    List<Map<String, Object>> items = jdbc.query(sql.toString(), (rs, i) -> recordView(rs), args.toArray());
+    Map<String, Object> data = new LinkedHashMap<>();
+    data.put("items", items);
+    data.put("nextCursor", null);
+    return data;
   }
 
   @Transactional

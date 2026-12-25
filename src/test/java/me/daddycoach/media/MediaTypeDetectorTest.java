@@ -28,6 +28,9 @@ class MediaTypeDetectorTest {
     MediaTypeDetector.Detected webmDetected = MediaTypeDetector.detect(webm, "audio/webm;codecs=opus");
     assertEquals("audio/webm", webmDetected.mime());
     assertTrue(MediaTypeDetector.needsTranscode(webmDetected));
+    assertTrue(MediaTypeDetector.needsTranscodeMime("audio/webm;codecs=opus"));
+    assertTrue(MediaTypeDetector.needsTranscodeMime("audio/ogg"));
+    assertFalse(MediaTypeDetector.needsTranscodeMime("audio/mp4"));
     assertTrue(MediaTypeDetector.allowed("DAD_NOTE_AUDIO", webmDetected));
     assertTrue(MediaTypeDetector.allowed("DAD_VOICE_CLIP", webmDetected));
     assertTrue(MediaTypeDetector.allowed("ENGLISH_ATTEMPT_RECORDING", webmDetected));

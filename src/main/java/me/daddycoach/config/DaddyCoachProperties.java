@@ -124,6 +124,7 @@ public class DaddyCoachProperties {
     private String ffmpegPath = "";
     private String ffprobePath = "ffprobe";
     private int ffmpegTimeoutSeconds = 30;
+    private boolean legacyAudioBackfillEnabled = true;
     public String getPublicBaseUrl() { return publicBaseUrl; }
     public void setPublicBaseUrl(String publicBaseUrl) { this.publicBaseUrl = publicBaseUrl; }
     public String getFfmpegPath() { return ffmpegPath; }
@@ -132,6 +133,14 @@ public class DaddyCoachProperties {
     public void setFfprobePath(String ffprobePath) { this.ffprobePath = ffprobePath; }
     public int getFfmpegTimeoutSeconds() { return ffmpegTimeoutSeconds; }
     public void setFfmpegTimeoutSeconds(int ffmpegTimeoutSeconds) { this.ffmpegTimeoutSeconds = ffmpegTimeoutSeconds; }
+    public boolean isLegacyAudioBackfillEnabled() { return legacyAudioBackfillEnabled; }
+    public void setLegacyAudioBackfillEnabled(boolean legacyAudioBackfillEnabled) {
+      this.legacyAudioBackfillEnabled = legacyAudioBackfillEnabled;
+    }
+  }
+
+  public boolean mediaLegacyAudioBackfillEnabled() {
+    return media == null || media.isLegacyAudioBackfillEnabled();
   }
 
   public static class Ai {

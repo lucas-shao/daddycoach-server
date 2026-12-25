@@ -27,4 +27,12 @@ class DaddyCoachPropertiesTest {
     assertEquals("/opt/ffmpeg", props.mediaFfmpegPath());
     assertEquals("/opt/ffprobe", props.mediaFfprobePath());
   }
+
+  @Test
+  void legacyAudioBackfillIsEnabledByDefault() {
+    DaddyCoachProperties props = new DaddyCoachProperties();
+    assertEquals(true, props.mediaLegacyAudioBackfillEnabled());
+    props.getMedia().setLegacyAudioBackfillEnabled(false);
+    assertEquals(false, props.mediaLegacyAudioBackfillEnabled());
+  }
 }

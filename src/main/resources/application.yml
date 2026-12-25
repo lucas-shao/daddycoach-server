@@ -49,6 +49,7 @@ daddycoach:
     ffmpeg-path: ${DADDYCOACH_FFMPEG_PATH:ffmpeg}
     ffprobe-path: ${DADDYCOACH_FFPROBE_PATH:ffprobe}
     ffmpeg-timeout-seconds: ${DADDYCOACH_FFMPEG_TIMEOUT_SECONDS:30}
+    legacy-audio-backfill-enabled: ${DADDYCOACH_LEGACY_AUDIO_BACKFILL_ENABLED:true}
   seed-enabled: ${DADDYCOACH_SEED_ENABLED:false}
   retention:
     enabled: ${DADDYCOACH_RETENTION_ENABLED:true}
