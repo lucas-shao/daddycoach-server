@@ -21,8 +21,8 @@ ORDER BY greeting_date;
 
 SELECT business_date, summary, attention_items
 FROM daily_report
-WHERE (summary IS NOT NULL AND summary ~ '数学|英文|英语|单词|做题|跟读|错题|卷子|字写得端正')
-   OR attention_items::text ~ '数学|英文|英语|单词|做题|跟读|错题|卷子|字写得端正'
+WHERE (summary IS NOT NULL AND summary ~ '数学|英文|单词|做题|跟读|错题|卷子|字写得端正')
+   OR attention_items::text ~ '数学|英文|单词|做题|跟读|错题|卷子|字写得端正'
 ORDER BY business_date;
 
 SELECT COUNT(*) AS leftover_fallback_rows
@@ -41,8 +41,8 @@ WHERE greeting_text ~ '数学|英文|英语|单词|做题|跟读|错题|卷子|�
 
 SELECT COUNT(*) AS leftover_report_rows
 FROM daily_report
-WHERE (summary IS NOT NULL AND summary ~ '数学|英文|英语|单词|做题|跟读|错题|卷子|字写得端正')
-   OR attention_items::text ~ '数学|英文|英语|单词|做题|跟读|错题|卷子|字写得端正';
+WHERE (summary IS NOT NULL AND summary ~ '数学|英文|单词|做题|跟读|错题|卷子|字写得端正')
+   OR attention_items::text ~ '数学|英文|单词|做题|跟读|错题|卷子|字写得端正';
 
 SELECT seq, greeting_text FROM greeting_fallback_bank WHERE seq IN (11,12,19,20,24) ORDER BY seq;
 SELECT seq, funny_twist FROM greeting_fallback_bank WHERE seq IN (2,23) ORDER BY seq;

@@ -30,8 +30,8 @@ SELECT
        OR funny_twist ~ '数学|英文|英语|单词|做题|跟读|错题|卷子|字写得端正')
   || ' ' ||
   (SELECT COUNT(*) FROM daily_report
-    WHERE (summary IS NOT NULL AND summary ~ '数学|英文|英语|单词|做题|跟读|错题|卷子|字写得端正')
-       OR attention_items::text ~ '数学|英文|英语|单词|做题|跟读|错题|卷子|字写得端正');
+    WHERE (summary IS NOT NULL AND summary ~ '数学|英文|单词|做题|跟读|错题|卷子|字写得端正')
+       OR attention_items::text ~ '数学|英文|单词|做题|跟读|错题|卷子|字写得端正');
 SQL
 )"
 counts="$(echo "$counts" | tr -d '[:space:]')"

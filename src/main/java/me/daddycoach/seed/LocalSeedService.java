@@ -83,6 +83,8 @@ public class LocalSeedService {
       insertPlanItem(planId, childId, today, mathType, "MANDATORY");
       insertPlanItem(planId, childId, today, englishType, "MANDATORY");
     }
+    insertPlanItemIfPresent(planId, familyId, childId, today, "english_daily", "MANDATORY");
+    insertPlanItemIfPresent(planId, familyId, childId, today, "reading", "MANDATORY");
     insertPlanItem(planId, childId, today, ropeType, "OPTIONAL_POOL");
 
     Integer activities = jdbc.queryForObject(
@@ -129,6 +131,17 @@ public class LocalSeedService {
     data.put("businessDate", today.toString());
     data.put("nickname", props.getChildNickname());
     return data;
+  }
+
+  private void insertPlanItemIfPresent(String planId, String familyId, String childId, LocalDate date, String code,
+                                       String requirement) {
+    List<String> ids = jdbc.query(
+        "SELECT id FROM activity_type WHERE family_id = ? AND code = ? AND is_active = true",
+        (rs, i) -> rs.getString(1), familyId, code);
+    if (ids.isEmpty()) {
+      return;
+    }
+    insertPlanItem(planId, childId, date, ids.getFirst(), requirement);
   }
 
   private void insertPlanItem(String planId, String childId, LocalDate date, String typeId, String requirement) {
