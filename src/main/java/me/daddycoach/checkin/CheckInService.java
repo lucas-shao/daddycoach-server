@@ -53,6 +53,7 @@ public class CheckInService {
     data.put("businessDate", d.toString());
     data.put("greeting", greetingFor(principal.familyId(), d));
     data.put("dadNote", dadNoteService.deviceVisibleNote(principal, d));
+    data.put("latestDadTextNote", dadNoteService.latestDeviceVisibleTextNote(principal));
     data.put("plan", planView(principal.childId(), d));
     data.put("checkIn", view(principal.childId(), d));
     data.put("optionalAssignment", null);

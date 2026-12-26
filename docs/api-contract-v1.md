@@ -95,7 +95,7 @@
 | 409 | `VERSION_CONFLICT` | 版本冲突，`data.currentVersion` 返回当前版本，`data.serverBusinessDate` 返回服务端业务日，`data.current` 返回当前资源快照（留言冲突时供并列核对） |
 | 409 | `IDEMPOTENCY_CONFLICT` | 同一幂等键携带不同业务内容 |
 | 409 | `STATE_CONFLICT` | 学习阶段、换取次数、锁定状态等业务冲突 |
-| 409 | `DATE_ROLLED_OVER` | 跨日：目标日不再是实际明天 / 昨日说明不可改 |
+| 409 | `DATE_ROLLED_OVER` | 跨日：留言目标日晚于明天、历史日期尝试写入新音频、删除/上传音频的目标日不是今天或明天，或昨日说明不可改 |
 | 409 | `SCOPE_CHANGED` | 提交说明时未完成范围因并发完成或换取变化 |
 | 409 | `DEVICE_ALREADY_BOUND` | 已有一台有效学习设备 |
 | 410 | `MEDIA_EXPIRED` | 媒体已到期清理 |
@@ -1043,7 +1043,13 @@ PUT 需带 `version`；二次提醒开启时必须晚于首次。
     "id": "01J...", "targetDate": "2026-12-23", "contentType": "TEXT_VOICE",
     "content": "爸爸看到你的跳绳新纪录啦！", "hasAudio": true, "audioMediaId": "01J...", "durationSec": 12.4,
     "transcriptAvailable": false, "transcript": null,
-    "readAt": null, "playedAt": null, "version": 1
+    "readAt": null, "playedAt": null, "savedAt": "2026-12-23T19:40:00+08:00", "version": 1
+  },
+  "latestDadTextNote": {
+    "id": "01J...", "targetDate": "2026-12-22", "contentType": "TEXT",
+    "content": "昨天跳绳进步了，爸爸为你高兴。", "hasAudio": false, "audioMediaId": null, "durationSec": null,
+    "transcriptAvailable": false, "transcript": null,
+    "readAt": null, "playedAt": null, "savedAt": "2026-12-23T21:10:00+08:00", "version": 2, "editable": false
   },
   "plan": {
     "state": "planned",
@@ -1058,7 +1064,9 @@ PUT 需带 `version`；二次提醒开启时必须晚于首次。
 }
 ```
 - `plan.state`：`planned` / `rest`（已保存空日，「今天休息」）/ `unplanned`（「还没有安排」）。
-- `dadNote` 为 `null` 时隐藏留言卡片；`transcript` 规则见 B1。
+- `dadNote` 为 `null` 时隐藏留言卡片；`transcript` 规则见 B1。`dadNote` 仍只返回请求日期当天的留言，含义与旧客户端兼容。
+- `latestDadTextNote` 为跨日期最新一条文字留言：`revoked_at IS NULL`、`content` trim 后非空、`target_date` ≤ 服务端今天；按 `published_at DESC, created_at DESC, id DESC` 选取，不用 `updated_at`。没有符合条件的留言时为 `null`。字段至少包含 `id`、`targetDate`、`content`、`savedAt`、`version`，并与其它留言视图一样返回 `savedAt`。
+- `savedAt` 取最近一次内容保存时间 `published_at`，ISO 8601 且带 `+08:00`；新建或修改时更新，已读 / 已播放不改变。
 - 首页不等待 Codex：问候只读缓存或精选库。
 
 #### GET `/greetings/today` — D
@@ -1134,6 +1142,7 @@ PUT 需带 `version`；二次提醒开启时必须晚于首次。
   "dadNote": null
 }
 ```
+`dadNote` 含 `savedAt`。
 
 ### 5.3 活动记录与 PB（P2）
 
@@ -1444,26 +1453,34 @@ AI 不可用时 `status: "failed"`，`ai: { "status": "degraded", "reason": "AI_
 
 ```json
 { "note": { "id": "01J...", "targetDate": "2026-12-25", "contentType": "TEXT_VOICE", "content": "...", "hasAudio": true, "audioMediaId": "01J...", "durationSec": 12.4,
-            "transcribe": false, "transcriptAvailable": false, "transcript": null, "readAt": null, "playedAt": null, "version": 2, "editable": true },
+            "transcribe": false, "transcriptAvailable": false, "transcript": null, "readAt": null, "playedAt": null,
+            "savedAt": "2026-12-24T22:40:00+08:00", "version": 2, "editable": true },
   "serverBusinessDate": "2026-12-24" }
 ```
-无有效留言 `note: null`。`transcript` 规则见 B1。语音到期后 `hasAudio: false`，组合留言只剩文字，仅语音留言 `note: null`。
+无有效留言 `note: null`。`transcript` 规则见 B1。语音到期后 `hasAudio: false`，组合留言只剩文字，仅语音留言 `note: null`。`savedAt` 为最近一次内容保存时间。爸爸身份在 `targetDate` ≤ 服务端今天或等于明天时 `editable: true`。
 
 #### PUT `/dad-notes/{date}` — F
-整体替换：
+整体替换（旧客户端默认）：
 ```json
 { "version": 0, "content": "爸爸看到你的跳绳新纪录啦！", "audioKey": "01J...", "transcribe": false }
 ```
+纯文字保存并保留已有语音（新版 H5）：
+```json
+{ "version": 1, "content": "昨天也辛苦了。", "keepAudio": true, "transcribe": false }
+```
 - `version`：首次创建传 `0`。
-- `contentType` 由服务端按内容判定。
+- `contentType` 由服务端按实际保留后的内容判定。
 - 文字 trim 后按 Unicode 扩展字素计 1–120；皆空 `422 NOTE_EMPTY`；超长 `422 NOTE_TOO_LONG`。
-- 允许实际今天或明天；跨日 `409 DATE_ROLLED_OVER`。明天留言版本冲突 `409`。今天若已有有效留言（含种子数据），`version: 0` 视为重新发布并覆盖为最新内容，`GET /home` 立即返回该条。
+- 爸爸可对 `target_date` ≤ 服务端今天的任意日期新建或修改纯文字留言；明天写入保持现网允许。晚于明天的日期仍 `409 DATE_ROLLED_OVER`。历史日期不接受新的 `audioKey` / `mediaId`。
+- 明天留言版本冲突 `409`。今天若已有有效留言（含种子数据），`version: 0` 视为重新发布并覆盖为最新内容，`GET /home` 立即返回该条。历史日期已有留言时必须带当前 `version`。
 - 音频必须属于本家庭、用途为 `DAD_NOTE_AUDIO`、状态 `ready`。
+- `keepAudio: true` 且请求未提供新的 `audioKey` / `mediaId` 时，若该日期已有未撤销留言且带语音，保留原 `audio_media_id`、`duration_sec`、`audio_expires_at`、`transcribe`、`transcript`、`transcript_status`；已有语音 + 新文字时 `contentType` 为 `TEXT_VOICE`。
+- 省略 `keepAudio` 或传 `keepAudio: false` 时，保持旧语义：整体替换，省略 `audioKey` 即清空音频。
 
 #### DELETE `/dad-notes/{date}?version=` — F
-删除给明天的反馈并停用关联媒体。需 `Idempotency-Key`；版本不匹配 `409 VERSION_CONFLICT`（`data.currentVersion`）；跨日 `409 DATE_ROLLED_OVER`。成功 `data: null`，已签发的媒体地址在下次取流时即被拒绝。
+删除给明天的反馈并停用关联媒体。需 `Idempotency-Key`；版本不匹配 `409 VERSION_CONFLICT`（`data.currentVersion`）；跨日 `409 DATE_ROLLED_OVER`。成功 `data: null`，已签发的媒体地址在下次取流时即被拒绝。历史日期删除仍不可用。
 
-清空音频：PUT 整体替换时省略 `audioKey` 即表示不含语音。
+清空音频：未传 `keepAudio: true` 的 PUT 整体替换时，省略 `audioKey` 即表示不含语音。
 
 #### POST `/dad-notes/{id}/read` — D
 主动查看后标记已读，幂等，不覆盖首次时间。
@@ -1642,7 +1659,7 @@ codex exec --skip-git-repo-check --ephemeral --sandbox read-only \
 | 2 | 日报 | `GET /reports/{date}` 返回各 summary、详情 ID（`mathSummary.items[].sessionId`、`englishSummary.items[].sessionId`）、`generatedAt`、`sourceVersion`、`aiService.status`、`dadNoteTranscriptionAvailable`，并按爸爸权限直接附带 `incompleteReasons` 正文与 `contentDeleted` 标记 |
 | 3 | 上传与转码 | `POST /dad-notes/{date}/audio` 使用 `multipart/form-data`（字段 `file`），无需先建上传任务；白名单与上限见 2.6；最短 1 秒、最长 60 秒；响应 `audioKey`（= `mediaId`）、`mediaId`、`durationSec`、`status`；可同步 200 或 `202 + jobId`；任务终态 `succeeded / failed / timeout`；错误 413 / 415 / 422 `AUDIO_INVALID` / 409 `DATE_ROLLED_OVER`；临时媒体可 `DELETE /media/{id}`，否则自动清理 |
 | 4 | 点播 | `GET /incomplete-reasons/{id}/voice` 直接返回音频流（支持 Range）；`POST /media/{id}/playback` 返回 `url`（同值别名 `audioUrl`）、`expiresAt`（5 分钟）、`mediaType`、`durationSec`；流端点支持 Range；撤销/删除/到期返回 403 `MEDIA_NOT_ACCESSIBLE` / 410 `MEDIA_EXPIRED`；`audioKey` 即媒体 ID；英文录音同样经 `POST /media/{id}/playback` 签发，爸爸可读本家庭 7 天内有效录音 |
-| 5 | 留言与冲突 | 无记录 `note: null`；首建 `version: 0`；DELETE 带 `version` 与幂等键；PUT 省略 `audioKey` 即清空音频；字数按 Unicode 扩展字素；`transcribe` 由 H5 按条传入，未部署 Whisper 时忽略并按 `false` 保存；`transcript` 缺失或 `null` 表示无转写（B1）；幂等键 `Idempotency-Key`（兼容 `X-Client-Request-Id`），幂等记录保留 48 小时；409 业务码 `VERSION_CONFLICT` / `DATE_ROLLED_OVER` / `IDEMPOTENCY_CONFLICT`，`data` 带 `currentVersion`、`serverBusinessDate`、`current` |
+| 5 | 留言与冲突 | 无记录 `note: null`；首建 `version: 0`；DELETE 带 `version` 与幂等键；未传 `keepAudio: true` 时 PUT 省略 `audioKey` 即清空音频；`keepAudio: true` 且未提供新音频时保留已有语音并按实际内容重算 `contentType`；历史日期可写纯文字留言；留言视图返回 `savedAt`；`GET /home` 另返回 `latestDadTextNote`；字数按 Unicode 扩展字素；`transcribe` 由 H5 按条传入，未部署 Whisper 时忽略并按 `false` 保存；`transcript` 缺失或 `null` 表示无转写（B1）；幂等键 `Idempotency-Key`（兼容 `X-Client-Request-Id`），幂等记录保留 48 小时；409 业务码 `VERSION_CONFLICT` / `DATE_ROLLED_OVER` / `IDEMPOTENCY_CONFLICT`，`data` 带 `currentVersion`、`serverBusinessDate`、`current` |
 | 6 | H02 | 设备列表 `GET /devices`；隐私确认 `PUT /family/privacy-confirmation`；删除指定学习记录 `DELETE /learning-records/{type}/{id}`、指定英文录音 `DELETE /english/attempts/{id}/recording`、说明内容 `DELETE /incomplete-reasons/{id}/content`；家庭清空 `DELETE /family/data`（口令二次验证）；删除操作写脱敏审计日志（时间、主体、对象类型与 ID，不含内容）；删除后媒体立即置为不可访问，已签发地址下次取流即被拒绝 |
 | 7 | 家庭配置 | H5 通过 `GET /family/settings` 读取 `dadAvatar.mediaId`；iPad 更新后 `settingsVersion` 递增，H5 刷新日报时重新读取 |
 
