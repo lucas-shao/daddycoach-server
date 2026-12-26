@@ -76,8 +76,22 @@ class ApiIntegrationTest {
         .andExpect(header().exists("X-Request-Id"));
     Integer greetings = jdbc.queryForObject("SELECT COUNT(*) FROM greeting_fallback_bank", Integer.class);
     assertTrue(greetings != null && greetings >= 30);
-    Integer presets = jdbc.queryForObject("SELECT COUNT(*) FROM activity_type WHERE is_preset = true", Integer.class);
-    assertEquals(6, presets);
+    Integer ordinaryPresets = jdbc.queryForObject(
+        """
+        SELECT COUNT(*) FROM activity_type
+        WHERE is_preset = true AND is_active = true
+          AND code IN ('piano','dance','rope','juggling','english_daily','reading')
+        """,
+        Integer.class);
+    assertEquals(6, ordinaryPresets);
+    Integer englishDaily = jdbc.queryForObject(
+        "SELECT COUNT(*) FROM activity_type WHERE code = 'english_daily' AND name = '英语' AND category = 'interest'",
+        Integer.class);
+    Integer reading = jdbc.queryForObject(
+        "SELECT COUNT(*) FROM activity_type WHERE code = 'reading' AND name = '阅读' AND category = 'interest'",
+        Integer.class);
+    assertEquals(1, englishDaily);
+    assertEquals(1, reading);
   }
 
   @Test
@@ -169,7 +183,9 @@ class ApiIntegrationTest {
         .andExpect(jsonPath("$.data.items[?(@.code=='math')]").isEmpty())
         .andExpect(jsonPath("$.data.items[?(@.code=='english')]").isEmpty())
         .andExpect(jsonPath("$.data.items[?(@.code=='piano')]").isNotEmpty())
-        .andExpect(jsonPath("$.data.items[?(@.code=='rope')]").isNotEmpty());
+        .andExpect(jsonPath("$.data.items[?(@.code=='rope')]").isNotEmpty())
+        .andExpect(jsonPath("$.data.items[?(@.code=='english_daily')]").isNotEmpty())
+        .andExpect(jsonPath("$.data.items[?(@.code=='reading')]").isNotEmpty());
 
     int weekVersion = mapper.readTree(mvc.perform(get("/api/v1/weekly-plans/" + weekStart)
             .header("Authorization", "Bearer " + device.token))

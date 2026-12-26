@@ -40,6 +40,8 @@ bash deploy/local/down.sh
 
 合并后清理问候/日报缓存中的旧学科措辞：重启服务以应用 Flyway V12，或在暂停写入后执行 `DADDYCOACH_R4_P2_CLEANUP_CONFIRM=yes bash deploy/local/r4-p2-cache-cleanup.sh`。只读复核：`bash deploy/local/r4-p2-cache-verify.sh`。
 
+新增「英语」「阅读」普通打卡项后，重启服务以应用 Flyway V13。只读复核：`bash deploy/local/v13-english-reading-verify.sh`。维护重算仅针对上海今日及之后已有计划的日期，例如 `2026-12-26` 与 `2026-12-27`，不要重算 `2026-12-25`。
+
 ## 主要环境变量
 
 | 变量 | 说明 |

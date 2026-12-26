@@ -122,7 +122,9 @@ class MvpCheckinFocusIntegrationTest {
         .andExpect(status().isOk())
         .andExpect(jsonPath("$.data.items[?(@.code=='math')]").isEmpty())
         .andExpect(jsonPath("$.data.items[?(@.code=='english')]").isEmpty())
-        .andExpect(jsonPath("$.data.items[?(@.category=='learning')]").isEmpty());
+        .andExpect(jsonPath("$.data.items[?(@.category=='learning')]").isEmpty())
+        .andExpect(jsonPath("$.data.items[?(@.code=='english_daily')]").isNotEmpty())
+        .andExpect(jsonPath("$.data.items[?(@.code=='reading')]").isNotEmpty());
 
     mvc.perform(post("/api/v1/activity-types")
             .header("Authorization", "Bearer " + device.token)

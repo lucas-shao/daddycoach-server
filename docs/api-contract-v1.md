@@ -206,7 +206,7 @@ PRD 要求「家长验证」，未定义方式。**推荐默认**：爸爸在 iP
 | `WeeklyPlan.status` | `saved` / `archived` | PRD 4.4.2 |
 | `requirementType` | `MANDATORY` / `OPTIONAL_POOL`（旧计划默认 `MANDATORY`） | PRD 4.4.3 |
 | `WeeklyPlanItem.status` | `candidate` / `pending` / `completed` / `removed` | PRD 4.4.3 |
-| `ActivityType.code` | `piano` / `dance` / `rope` / `juggling` / `math` / `english` / `custom` | PRD 4.4.4 |
+| `ActivityType.code` | `piano` / `dance` / `rope` / `juggling` / `english_daily` / `reading` / `math` / `english` / `custom` | PRD 4.4.4 |
 | `ActivityType.category` | `interest` / `sport` / `learning` / `custom` | PRD 4.4.4 |
 | `ActivityType.metricType` | `count` / `minutes` / `completion` / `learning` | PRD 4.4.4 |
 | `ActivityRecord.source` | `plan` / `extra` / `optional` | PRD 4.4.5 |
@@ -413,7 +413,7 @@ ALTER TABLE family ADD CONSTRAINT fk_family_avatar FOREIGN KEY (dad_avatar_id) R
 CREATE TABLE activity_type (
   id          VARCHAR(26) PRIMARY KEY,
   family_id   VARCHAR(26) NOT NULL REFERENCES family(id),
-  code        VARCHAR(16) NOT NULL CHECK (code IN ('piano','dance','rope','juggling','math','english','custom')),
+  code        VARCHAR(16) NOT NULL CHECK (code IN ('piano','dance','rope','juggling','math','english','custom','english_daily','reading')),
   name        VARCHAR(24) NOT NULL,          -- 1–12 字符（按字素）
   category    VARCHAR(12) NOT NULL CHECK (category IN ('interest','sport','learning','custom')),
   icon_key    VARCHAR(32) NOT NULL,

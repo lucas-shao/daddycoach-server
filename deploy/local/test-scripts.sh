@@ -145,4 +145,34 @@ set -e
 grep -q "DADDYCOACH_R4_P2_CLEANUP_CONFIRM=yes" "$WORKDIR/r4-cleanup.err" || fail "R4 P2 cleanup confirmation message absent"
 pass "R4 P2 cache cleanup scripts are present, syntax-clean, confirmation-gated, and verification is read-only"
 
+# 6. Greeting cleanup still treats 「英语」 as forbidden; report cleanup/verify allow ordinary 「英语」.
+grep -q "greeting_text ~ '数学|英文|英语|单词|做题|跟读|错题|卷子|字写得端正'" "$SCRIPT_DIR/r4-p2-cache-cleanup.sql" \
+  || fail "R4 P2 greeting cleanup must keep 英语 forbidden"
+grep -q "summary ~ '数学|英文|单词|做题|跟读|错题|卷子|字写得端正'" "$SCRIPT_DIR/r4-p2-cache-cleanup.sql" \
+  || fail "R4 P2 report cleanup must allow ordinary 英语 wording"
+if grep -q "summary ~ '数学|英文|英语|单词|做题|跟读|错题|卷子|字写得端正'" "$SCRIPT_DIR/r4-p2-cache-cleanup.sql"; then
+  fail "R4 P2 report cleanup must not treat 英语 as leftover subject wording"
+fi
+grep -q "summary ~ '数学|英文|单词|做题|跟读|错题|卷子|字写得端正'" "$SCRIPT_DIR/r4-p2-cache-verify.sql" \
+  || fail "R4 P2 report verify must allow ordinary 英语 wording"
+if grep -q "summary ~ '数学|英文|英语|单词|做题|跟读|错题|卷子|字写得端正'" "$SCRIPT_DIR/r4-p2-cache-verify.sql"; then
+  fail "R4 P2 report verify must not treat 英语 as leftover subject wording"
+fi
+grep -q "greeting_text ~ '数学|英文|英语|单词|做题|跟读|错题|卷子|字写得端正'" "$SCRIPT_DIR/r4-p2-cache-verify.sql" \
+  || fail "R4 P2 greeting verify must keep 英语 forbidden"
+pass "R4 P2 report filters allow ordinary 英语 while greetings still forbid it"
+
+# 7. V13 english/reading verification stays read-only and refuses historical recompute advice for 2026-12-25 only as a warning.
+[[ -f "$SCRIPT_DIR/v13-english-reading-verify.sh" ]] || fail "missing v13-english-reading-verify.sh"
+[[ -f "$SCRIPT_DIR/v13-english-reading-verify.sql" ]] || fail "missing v13-english-reading-verify.sql"
+bash -n "$SCRIPT_DIR/v13-english-reading-verify.sh" || fail "syntax error in v13-english-reading-verify.sh"
+if grep -Eiq '^[[:space:]]*(UPDATE|DELETE|INSERT|DROP|ALTER|TRUNCATE|CREATE) ' "$SCRIPT_DIR/v13-english-reading-verify.sql"; then
+  fail "V13 verification SQL must stay read-only"
+fi
+grep -q "Asia/Shanghai" "$SCRIPT_DIR/v13-english-reading-verify.sql" || fail "V13 verify SQL must use Asia/Shanghai"
+grep -q "english_daily" "$SCRIPT_DIR/v13-english-reading-verify.sql" || fail "V13 verify SQL missing english_daily"
+grep -q "reading" "$SCRIPT_DIR/v13-english-reading-verify.sql" || fail "V13 verify SQL missing reading"
+grep -q "2026-12-25" "$SCRIPT_DIR/v13-english-reading-verify.sh" || fail "V13 verify script must warn against recomputing 2026-12-25"
+pass "V13 english/reading verification scripts are present, syntax-clean, and read-only"
+
 echo "All deploy/local script regression tests passed."

@@ -12,6 +12,8 @@ class GreetingCopyTest {
     assertTrue(GreetingCopy.containsForbidden("今天去做数学题"));
     assertTrue(GreetingCopy.containsForbidden("英文句子"));
     assertTrue(GreetingCopy.containsForbidden("英语练习"));
+    assertTrue(GreetingCopy.containsForbidden("今天记得练英语"));
+    assertFalse(GreetingCopy.containsForbidden("今天阅读了三十分钟"));
     assertTrue(GreetingCopy.containsForbidden("不会的单词"));
     assertTrue(GreetingCopy.containsForbidden("一起做题"));
     assertTrue(GreetingCopy.containsForbidden("开始跟读"));

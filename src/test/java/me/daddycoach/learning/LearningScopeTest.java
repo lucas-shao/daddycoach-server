@@ -3,6 +3,7 @@ package me.daddycoach.learning;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.util.Map;
 import org.junit.jupiter.api.Test;
 
 class LearningScopeTest {
@@ -21,5 +22,20 @@ class LearningScopeTest {
     assertFalse(LearningScope.matchesLearningPath("/api/v1/reports/2026-12-25"));
     assertFalse(LearningScope.matchesLearningPath("/api/v1/home"));
     assertFalse(LearningScope.matchesLearningPath("/api/v1/activity-types"));
+    assertFalse(LearningScope.matchesLearningPath("/api/v1/english_daily"));
+    assertFalse(LearningScope.matchesLearningPath("/api/v1/english-daily"));
+  }
+
+  @Test
+  void ordinaryEnglishAndReadingAreNotLearningTypes() {
+    LearningScope scope = new LearningScope(null, null);
+    assertFalse(scope.isLearningType(Map.of(
+        "code", "english_daily", "name", "英语", "category", "interest", "metric_type", "minutes")));
+    assertFalse(scope.isLearningType(Map.of(
+        "code", "reading", "name", "阅读", "category", "interest", "metric_type", "minutes")));
+    assertTrue(scope.isLearningType(Map.of(
+        "code", "english", "name", "英文", "category", "learning", "metric_type", "learning")));
+    assertTrue(scope.isLearningType(Map.of(
+        "code", "math", "name", "数学", "category", "learning", "metric_type", "learning")));
   }
 }

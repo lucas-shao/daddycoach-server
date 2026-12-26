@@ -60,7 +60,6 @@ public final class ReportSummaries {
     return mentionsFabricatedMath(blob)
         || blob.contains("数学")
         || blob.contains("英文")
-        || blob.contains("英语")
         || blob.contains("单词")
         || blob.contains("做题")
         || blob.contains("跟读")

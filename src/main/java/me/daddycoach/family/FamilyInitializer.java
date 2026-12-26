@@ -1,5 +1,6 @@
 package me.daddycoach.family;
 
+import java.util.ArrayList;
 import java.util.List;
 import me.daddycoach.auth.AuthService;
 import me.daddycoach.common.Ulids;
@@ -55,26 +56,29 @@ public class FamilyInitializer implements ApplicationRunner {
   }
 
   private void seedActivityTypes(String familyId) {
-    List<Preset> presets = learningScope.enabled()
-        ? List.of(
-            new Preset("piano", "钢琴", "interest", "piano", "minutes", "分钟", true, 120, 1440),
-            new Preset("dance", "舞蹈", "interest", "dance", "minutes", "分钟", true, 120, 1440),
-            new Preset("rope", "跳绳", "sport", "rope", "count", "个", true, 1000, 99999),
-            new Preset("juggling", "颠球", "sport", "juggling", "count", "个", true, 500, 99999),
-            new Preset("math", "数学", "learning", "math", "learning", null, false, null, null),
-            new Preset("english", "英文", "learning", "english", "learning", null, false, null, null)
-        )
-        : List.of(
-            new Preset("piano", "钢琴", "interest", "piano", "minutes", "分钟", true, 120, 1440),
-            new Preset("dance", "舞蹈", "interest", "dance", "minutes", "分钟", true, 120, 1440),
-            new Preset("rope", "跳绳", "sport", "rope", "count", "个", true, 1000, 99999),
-            new Preset("juggling", "颠球", "sport", "juggling", "count", "个", true, 500, 99999)
-        );
+    List<Preset> presets = new ArrayList<>(List.of(
+        new Preset("piano", "钢琴", "interest", "piano", "minutes", "分钟", true, 120, 1440),
+        new Preset("dance", "舞蹈", "interest", "dance", "minutes", "分钟", true, 120, 1440),
+        new Preset("rope", "跳绳", "sport", "rope", "count", "个", true, 1000, 99999),
+        new Preset("juggling", "颠球", "sport", "juggling", "count", "个", true, 500, 99999),
+        new Preset("english_daily", "英语", "interest", "english_daily", "minutes", "分钟", true, 120, 1440),
+        new Preset("reading", "阅读", "interest", "reading", "minutes", "分钟", true, 120, 1440)
+    ));
+    if (learningScope.enabled()) {
+      presets.add(new Preset("math", "数学", "learning", "math", "learning", null, false, null, null));
+      presets.add(new Preset("english", "英文", "learning", "english", "learning", null, false, null, null));
+    }
     for (Preset p : presets) {
       Integer exists = jdbc.queryForObject(
           "SELECT COUNT(*) FROM activity_type WHERE family_id = ? AND code = ? AND is_preset = true",
           Integer.class, familyId, p.code);
       if (exists != null && exists > 0) {
+        continue;
+      }
+      Integer sameName = jdbc.queryForObject(
+          "SELECT COUNT(*) FROM activity_type WHERE family_id = ? AND is_active = true AND lower(name) = lower(?)",
+          Integer.class, familyId, p.name);
+      if (sameName != null && sameName > 0) {
         continue;
       }
       jdbc.update(

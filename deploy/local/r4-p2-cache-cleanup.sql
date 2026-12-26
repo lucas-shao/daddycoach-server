@@ -138,6 +138,8 @@ WHERE greeting_text ~ '数学|英文|英语|单词|做题|跟读|错题|卷子|�
    OR funny_twist ~ '数学|英文|英语|单词|做题|跟读|错题|卷子|字写得端正';
 
 -- Cached daily report copy. Leave math_summary / english_summary / challenge_summary intact.
+-- Ordinary 「英语」 minute-check-in wording is allowed in reports; keep intercepting
+-- 英文 / 跟读 / 单词 and the other learning feature words. Greeting caches still treat 「英语」 as forbidden.
 UPDATE daily_report
 SET summary = CASE
       WHEN COALESCE(check_in_summary->>'status', '') = 'rest'
@@ -145,8 +147,8 @@ SET summary = CASE
       ELSE '今天按自己的节奏完成了练习。'
     END
 WHERE summary IS NOT NULL
-  AND summary ~ '数学|英文|英语|单词|做题|跟读|错题|卷子|字写得端正';
+  AND summary ~ '数学|英文|单词|做题|跟读|错题|卷子|字写得端正';
 
 UPDATE daily_report
 SET attention_items = '[]'::jsonb
-WHERE attention_items::text ~ '数学|英文|英语|单词|做题|跟读|错题|卷子|字写得端正';
+WHERE attention_items::text ~ '数学|英文|单词|做题|跟读|错题|卷子|字写得端正';
