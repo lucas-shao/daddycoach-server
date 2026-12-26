@@ -57,7 +57,7 @@ class LocalSeedEnglishReadingIntegrationTest {
     assertTrue(items.stream().anyMatch(row ->
         "reading".equals(row.get("code")) && "MANDATORY".equals(row.get("requirement_type"))));
     assertTrue(items.stream().anyMatch(row ->
-        "rope".equals(row.get("code")) && "OPTIONAL_POOL".equals(row.get("requirement_type"))));
+        "rope".equals(row.get("code")) && "MANDATORY".equals(row.get("requirement_type"))));
     assertEquals(0, items.stream().filter(row ->
         "math".equals(row.get("code")) || "english".equals(row.get("code"))).count());
     assertEquals(0, jdbc.queryForObject("SELECT COUNT(*) FROM mistake_entry", Integer.class));

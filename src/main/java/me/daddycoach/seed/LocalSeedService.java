@@ -85,7 +85,7 @@ public class LocalSeedService {
     }
     insertPlanItemIfPresent(planId, familyId, childId, today, "english_daily", "MANDATORY");
     insertPlanItemIfPresent(planId, familyId, childId, today, "reading", "MANDATORY");
-    insertPlanItem(planId, childId, today, ropeType, "OPTIONAL_POOL");
+    insertPlanItem(planId, childId, today, ropeType, "MANDATORY");
 
     Integer activities = jdbc.queryForObject(
         "SELECT COUNT(*) FROM activity_record WHERE child_id = ? AND business_date = ?",

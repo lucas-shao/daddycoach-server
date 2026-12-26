@@ -388,14 +388,19 @@ class EnglishReadingCheckinIntegrationTest {
 
     mvc.perform(get("/api/v1/home").header("Authorization", "Bearer " + device.token))
         .andExpect(status().isOk())
+        .andExpect(jsonPath("$.data.plan.items[?(@.code=='english_daily')]").isNotEmpty())
+        .andExpect(jsonPath("$.data.plan.items[?(@.code=='reading')]").isNotEmpty())
         .andExpect(jsonPath("$.data.plan.mandatory[?(@.code=='english_daily')]").isNotEmpty())
         .andExpect(jsonPath("$.data.plan.mandatory[?(@.code=='reading')]").isNotEmpty())
+        .andExpect(jsonPath("$.data.plan.optional.length()").value(0))
         .andExpect(jsonPath("$.data.checkIn.plannedCount").value(2))
         .andExpect(jsonPath("$.data.checkIn.completedCount").value(2));
 
     mvc.perform(get("/api/v1/check-ins/" + today).header("Authorization", "Bearer " + device.token))
         .andExpect(status().isOk())
+        .andExpect(jsonPath("$.data.items[?(@.code=='english_daily')]").isNotEmpty())
         .andExpect(jsonPath("$.data.mandatory[?(@.code=='english_daily')]").isNotEmpty())
+        .andExpect(jsonPath("$.data.optional.length()").value(0))
         .andExpect(jsonPath("$.data.activities[?(@.activity_type_id=='" + englishId + "')]").isNotEmpty())
         .andExpect(jsonPath("$.data.activities[?(@.activity_type_id=='" + readingId + "')]").isNotEmpty());
 

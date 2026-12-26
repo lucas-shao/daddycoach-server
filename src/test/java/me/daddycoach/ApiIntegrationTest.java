@@ -202,11 +202,23 @@ class ApiIntegrationTest {
             .contentType(MediaType.APPLICATION_JSON)
             .content(saveBody))
         .andExpect(status().isOk())
-        .andExpect(jsonPath("$.data.status").value("saved"));
+        .andExpect(jsonPath("$.data.status").value("saved"))
+        .andExpect(jsonPath("$.data.optionalAssignment").value((Object) null))
+        .andExpect(jsonPath("$.data.days[?(@.businessDate=='" + today + "')].mandatoryCount")
+            .value(org.hamcrest.Matchers.hasItem(2)))
+        .andExpect(jsonPath("$.data.days[?(@.businessDate=='" + today + "')].poolCount")
+            .value(org.hamcrest.Matchers.hasItem(0)))
+        .andExpect(jsonPath("$.data.days[?(@.businessDate=='" + today + "')].expectedDrawCount")
+            .value(org.hamcrest.Matchers.hasItem(0)));
 
     mvc.perform(get("/api/v1/home").header("Authorization", "Bearer " + device.token))
         .andExpect(status().isOk())
         .andExpect(jsonPath("$.data.plan.state").value("planned"))
+        .andExpect(jsonPath("$.data.plan.items.length()").value(2))
+        .andExpect(jsonPath("$.data.plan.mandatory.length()").value(2))
+        .andExpect(jsonPath("$.data.plan.optional.length()").value(0))
+        .andExpect(jsonPath("$.data.optionalAssignment").value((Object) null))
+        .andExpect(jsonPath("$.data.checkIn.plannedCount").value(2))
         .andExpect(jsonPath("$.data.greeting.source").value("FALLBACK_BANK"));
 
     mvc.perform(post("/api/v1/activity-records")
@@ -282,6 +294,45 @@ class ApiIntegrationTest {
   }
 
   @Test
+  void weeklyPlanAcceptsOmittedTypeAndRejectsUnknownType() throws Exception {
+    login();
+    Device device = bindDirect();
+    LocalDate today = LocalDate.now(ZoneId.of("Asia/Shanghai"));
+    LocalDate weekStart = today.with(java.time.DayOfWeek.MONDAY);
+    String pianoId = jdbc.queryForObject("SELECT id FROM activity_type WHERE code = 'piano'", String.class);
+    String ropeId = jdbc.queryForObject("SELECT id FROM activity_type WHERE code = 'rope'", String.class);
+
+    mvc.perform(put("/api/v1/weekly-plans/" + weekStart)
+            .header("Authorization", "Bearer " + device.token)
+            .header("Idempotency-Key", UUID.randomUUID().toString())
+            .contentType(MediaType.APPLICATION_JSON)
+            .content("{\"version\":0,\"days\":[{\"businessDate\":\"" + today
+                + "\",\"items\":[{\"activityTypeId\":\"" + pianoId + "\"},{\"activityTypeId\":\"" + ropeId
+                + "\",\"requirementType\":\"OPTIONAL_POOL\"}]}]}"))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.data.days[?(@.businessDate=='" + today + "')].items[*].requirementType")
+            .value(org.hamcrest.Matchers.everyItem(org.hamcrest.Matchers.is("MANDATORY"))));
+    assertEquals(2, jdbc.queryForObject(
+        "SELECT COUNT(*) FROM weekly_plan_item WHERE business_date = ? AND requirement_type = 'MANDATORY' AND status = 'pending'",
+        Integer.class, java.sql.Date.valueOf(today)));
+
+    int version = mapper.readTree(mvc.perform(get("/api/v1/weekly-plans/" + weekStart)
+            .header("Authorization", "Bearer " + device.token))
+        .andReturn().getResponse().getContentAsString()).path("data").path("version").asInt();
+    mvc.perform(put("/api/v1/weekly-plans/" + weekStart)
+            .header("Authorization", "Bearer " + device.token)
+            .header("Idempotency-Key", UUID.randomUUID().toString())
+            .contentType(MediaType.APPLICATION_JSON)
+            .content("{\"version\":" + version + ",\"days\":[{\"businessDate\":\"" + today
+                + "\",\"items\":[{\"activityTypeId\":\"" + pianoId + "\",\"requirementType\":\"CHOICE\"}]}]}"))
+        .andExpect(status().isUnprocessableEntity())
+        .andExpect(jsonPath("$.code").value("VALIDATION_FAILED"));
+    assertEquals(version, mapper.readTree(mvc.perform(get("/api/v1/weekly-plans/" + weekStart)
+            .header("Authorization", "Bearer " + device.token))
+        .andReturn().getResponse().getContentAsString()).path("data").path("version").asInt());
+  }
+
+  @Test
   void mediaSignedPlaybackAndRevocation() throws Exception {
     Session dad = login();
     Device device = bind(dad);
@@ -352,6 +403,20 @@ class ApiIntegrationTest {
     MvcResult sess = mvc.perform(get("/api/v1/auth/session").cookie(session)).andExpect(status().isOk()).andReturn();
     String latest = mapper.readTree(sess.getResponse().getContentAsString()).path("data").path("csrfToken").asText();
     return new Session(session, latest);
+  }
+
+  private Device bindDirect() {
+    jdbc.update("UPDATE device_binding SET revoked_at = now() WHERE revoked_at IS NULL");
+    String token = "api-flat-" + UUID.randomUUID();
+    String bindingId = me.daddycoach.common.Ulids.next();
+    jdbc.update(
+        """
+        INSERT INTO device_binding (id, family_id, device_id, token_digest, device_name, bound_at, last_seen_at)
+        VALUES (?,?,?,?,?, now(), now())
+        """,
+        bindingId, jdbc.queryForObject("SELECT id FROM family", String.class), "install-flat-" + UUID.randomUUID(),
+        me.daddycoach.common.Hashes.sha256Hex(token), "iPad");
+    return new Device(token, bindingId);
   }
 
   private Device bind(Session dad) throws Exception {

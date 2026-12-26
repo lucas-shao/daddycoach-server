@@ -402,10 +402,6 @@ public class ActivityService {
 
   private String resolveSource(String childId, String typeId, LocalDate date, String planItemId) {
     if (planItemId != null) {
-      List<Map<String, Object>> items = jdbc.queryForList("SELECT * FROM weekly_plan_item WHERE id = ?", planItemId);
-      if (!items.isEmpty() && "OPTIONAL_POOL".equals(items.getFirst().get("requirement_type"))) {
-        return "optional";
-      }
       return "plan";
     }
     Integer n = jdbc.queryForObject(
