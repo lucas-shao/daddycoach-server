@@ -121,4 +121,28 @@ set -e
 grep -q "DADDYCOACH_MVP_CLEANUP_CONFIRM=yes" "$WORKDIR/mvp-cleanup.err" || fail "cleanup confirmation message absent"
 pass "MVP cleanup scripts are present, syntax-clean, and confirmation-gated"
 
+# 5. Cached subject-wording cleanup scripts stay confirmation-gated and verification stays read-only
+for script in r4-p2-cache-cleanup.sh r4-p2-cache-verify.sh; do
+  [[ -f "$SCRIPT_DIR/$script" ]] || fail "missing $script"
+  bash -n "$SCRIPT_DIR/$script" || fail "syntax error in $script"
+done
+for sql in r4-p2-cache-cleanup.sql r4-p2-cache-verify.sql; do
+  [[ -f "$SCRIPT_DIR/$sql" ]] || fail "missing $sql"
+done
+grep -q "funny_twist = '会把事情做完很棒" "$SCRIPT_DIR/r4-p2-cache-cleanup.sql" || fail "cleanup SQL missing seq 2 replacement"
+grep -q "attention_items = '\[\]'::jsonb" "$SCRIPT_DIR/r4-p2-cache-cleanup.sql" || fail "cleanup SQL missing attention rewrite"
+if grep -Eiq '^[[:space:]]*DROP TABLE|^[[:space:]]*DELETE FROM (math_|english_|mistake_entry|daily_challenge|activity_record|personal_best|dad_note|media|daily_greeting|daily_report|greeting_fallback_bank)' "$SCRIPT_DIR"/r4-p2-cache-*.sql; then
+  fail "R4 P2 SQL must not drop tables or delete cache/protected rows"
+fi
+if grep -Eiq '^[[:space:]]*(UPDATE|DELETE|INSERT|DROP|ALTER|TRUNCATE|CREATE) ' "$SCRIPT_DIR/r4-p2-cache-verify.sql"; then
+  fail "R4 P2 verification SQL must stay read-only"
+fi
+set +e
+bash "$SCRIPT_DIR/r4-p2-cache-cleanup.sh" >"$WORKDIR/r4-cleanup.out" 2>"$WORKDIR/r4-cleanup.err"
+r4_cleanup_rc=$?
+set -e
+[[ "$r4_cleanup_rc" -ne 0 ]] || fail "R4 P2 cleanup script should refuse without confirmation"
+grep -q "DADDYCOACH_R4_P2_CLEANUP_CONFIRM=yes" "$WORKDIR/r4-cleanup.err" || fail "R4 P2 cleanup confirmation message absent"
+pass "R4 P2 cache cleanup scripts are present, syntax-clean, confirmation-gated, and verification is read-only"
+
 echo "All deploy/local script regression tests passed."
