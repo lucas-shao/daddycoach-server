@@ -91,7 +91,11 @@ public class CodexAIAdapter implements AIAdapter {
         command.add(image.toAbsolutePath().toString());
       }
     }
-    command.add(task.promptText() == null ? "" : task.promptText());
+    String prompt = task.promptText() == null ? "" : task.promptText();
+    if (task.type() == AITaskType.DAILY_GREETING) {
+      prompt = me.daddycoach.checkin.GreetingCopy.restrictedPrompt(prompt);
+    }
+    command.add(prompt);
     return command;
   }
 

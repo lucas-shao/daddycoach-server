@@ -4,6 +4,7 @@ import java.util.List;
 import me.daddycoach.auth.AuthService;
 import me.daddycoach.common.Ulids;
 import me.daddycoach.config.DaddyCoachProperties;
+import me.daddycoach.learning.LearningScope;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.boot.ApplicationArguments;
@@ -18,11 +19,14 @@ public class FamilyInitializer implements ApplicationRunner {
   private final JdbcTemplate jdbc;
   private final DaddyCoachProperties props;
   private final AuthService authService;
+  private final LearningScope learningScope;
 
-  public FamilyInitializer(JdbcTemplate jdbc, DaddyCoachProperties props, AuthService authService) {
+  public FamilyInitializer(JdbcTemplate jdbc, DaddyCoachProperties props, AuthService authService,
+                           LearningScope learningScope) {
     this.jdbc = jdbc;
     this.props = props;
     this.authService = authService;
+    this.learningScope = learningScope;
   }
 
   @Override
@@ -51,14 +55,21 @@ public class FamilyInitializer implements ApplicationRunner {
   }
 
   private void seedActivityTypes(String familyId) {
-    List<Preset> presets = List.of(
-        new Preset("piano", "钢琴", "interest", "piano", "minutes", "分钟", true, 120, 1440),
-        new Preset("dance", "舞蹈", "interest", "dance", "minutes", "分钟", true, 120, 1440),
-        new Preset("rope", "跳绳", "sport", "rope", "count", "个", true, 1000, 99999),
-        new Preset("juggling", "颠球", "sport", "juggling", "count", "个", true, 500, 99999),
-        new Preset("math", "数学", "learning", "math", "learning", null, false, null, null),
-        new Preset("english", "英文", "learning", "english", "learning", null, false, null, null)
-    );
+    List<Preset> presets = learningScope.enabled()
+        ? List.of(
+            new Preset("piano", "钢琴", "interest", "piano", "minutes", "分钟", true, 120, 1440),
+            new Preset("dance", "舞蹈", "interest", "dance", "minutes", "分钟", true, 120, 1440),
+            new Preset("rope", "跳绳", "sport", "rope", "count", "个", true, 1000, 99999),
+            new Preset("juggling", "颠球", "sport", "juggling", "count", "个", true, 500, 99999),
+            new Preset("math", "数学", "learning", "math", "learning", null, false, null, null),
+            new Preset("english", "英文", "learning", "english", "learning", null, false, null, null)
+        )
+        : List.of(
+            new Preset("piano", "钢琴", "interest", "piano", "minutes", "分钟", true, 120, 1440),
+            new Preset("dance", "舞蹈", "interest", "dance", "minutes", "分钟", true, 120, 1440),
+            new Preset("rope", "跳绳", "sport", "rope", "count", "个", true, 1000, 99999),
+            new Preset("juggling", "颠球", "sport", "juggling", "count", "个", true, 500, 99999)
+        );
     for (Preset p : presets) {
       Integer exists = jdbc.queryForObject(
           "SELECT COUNT(*) FROM activity_type WHERE family_id = ? AND code = ? AND is_preset = true",

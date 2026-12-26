@@ -14,6 +14,7 @@ import me.daddycoach.checkin.CheckInService;
 import me.daddycoach.common.ApiException;
 import me.daddycoach.common.Times;
 import me.daddycoach.common.Ulids;
+import me.daddycoach.learning.LearningScope;
 import me.daddycoach.security.AuthPrincipal;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -29,12 +30,14 @@ public class ActivityService {
   private final CheckInService checkInService;
   private final TransactionTemplate requiresNew;
   private final Map<String, Confirm> confirms = new ConcurrentHashMap<>();
+  private final LearningScope learningScope;
 
   public ActivityService(JdbcTemplate jdbc, Clock clock, CheckInService checkInService,
-                         PlatformTransactionManager transactionManager) {
+                         PlatformTransactionManager transactionManager, LearningScope learningScope) {
     this.jdbc = jdbc;
     this.clock = clock;
     this.checkInService = checkInService;
+    this.learningScope = learningScope;
     this.requiresNew = new TransactionTemplate(transactionManager);
     this.requiresNew.setPropagationBehavior(org.springframework.transaction.TransactionDefinition.PROPAGATION_REQUIRES_NEW);
   }
@@ -44,6 +47,7 @@ public class ActivityService {
     AuthService.requireDevice(principal);
     String typeId = String.valueOf(body.get("activityTypeId"));
     Map<String, Object> type = type(principal.familyId(), typeId);
+    learningScope.rejectHiddenWrite(type);
     Integer value = body.get("value") == null ? null : ((Number) body.get("value")).intValue();
     validateValue(type, value, body.get("outlierConfirmToken") == null ? null : String.valueOf(body.get("outlierConfirmToken")), principal.childId());
     boolean offline = Boolean.TRUE.equals(body.get("offline")) || "true".equalsIgnoreCase(String.valueOf(body.get("offline")));
@@ -107,18 +111,22 @@ public class ActivityService {
     LocalDate toDate = to == null ? today : LocalDate.parse(to);
     int lim = limit == null ? 20 : Math.min(limit, 100);
     StringBuilder sql = new StringBuilder("""
-        SELECT * FROM activity_record
-        WHERE child_id = ? AND deleted_at IS NULL AND business_date BETWEEN ? AND ?
+        SELECT r.* FROM activity_record r
+        JOIN activity_type t ON t.id = r.activity_type_id
+        WHERE r.child_id = ? AND r.deleted_at IS NULL AND r.business_date BETWEEN ? AND ?
         """);
+    if (learningScope.disabled()) {
+      sql.append(" AND t.category <> 'learning' AND t.code NOT IN ('math','english')");
+    }
     List<Object> args = new ArrayList<>();
     args.add(principal.childId());
     args.add(java.sql.Date.valueOf(fromDate));
     args.add(java.sql.Date.valueOf(toDate));
     if (typeId != null && !typeId.isBlank()) {
-      sql.append(" AND activity_type_id = ?");
+      sql.append(" AND r.activity_type_id = ?");
       args.add(typeId);
     }
-    sql.append(" ORDER BY completed_at DESC, server_seq DESC LIMIT ?");
+    sql.append(" ORDER BY r.completed_at DESC, r.server_seq DESC LIMIT ?");
     args.add(lim);
     List<Map<String, Object>> items = jdbc.query(sql.toString(), (rs, i) -> recordView(rs), args.toArray());
     Map<String, Object> data = new LinkedHashMap<>();
@@ -137,6 +145,7 @@ public class ActivityService {
       throw ApiException.versionConflict(current, Times.businessDate(clock).toString(), rec);
     }
     Map<String, Object> type = type(principal.familyId(), (String) rec.get("activity_type_id"));
+    learningScope.rejectHiddenWrite(type);
     Integer value = body.get("value") == null ? (Integer) rec.get("value") : ((Number) body.get("value")).intValue();
     validateValue(type, value, body.get("outlierConfirmToken") == null ? null : String.valueOf(body.get("outlierConfirmToken")), principal.childId());
     jdbc.update("UPDATE activity_record SET value=?, version=version+1, outlier_confirmed=?, updated_at=now() WHERE id=?",
@@ -164,7 +173,10 @@ public class ActivityService {
   public Map<String, Object> personalBests(AuthPrincipal principal) {
     AuthService.requireDadOrDevice(principal);
     List<Map<String, Object>> types = jdbc.queryForList(
-        "SELECT * FROM activity_type WHERE family_id = ? AND pb_enabled = true AND is_active = true", principal.familyId());
+        learningScope.disabled()
+            ? "SELECT * FROM activity_type WHERE family_id = ? AND pb_enabled = true AND is_active = true AND category <> 'learning' AND code NOT IN ('math','english')"
+            : "SELECT * FROM activity_type WHERE family_id = ? AND pb_enabled = true AND is_active = true",
+        principal.familyId());
     List<Map<String, Object>> items = new ArrayList<>();
     for (Map<String, Object> type : types) {
       List<Map<String, Object>> pb = jdbc.queryForList(

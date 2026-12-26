@@ -67,6 +67,11 @@ daddycoach:
   parent-verification-ttl-minutes: 10
   pairing-ttl-minutes: 10
   playback-ttl-minutes: 5
+  features:
+    learning:
+      enabled: ${DADDYCOACH_FEATURES_LEARNING_ENABLED:false}
+  maintenance:
+    enabled: ${DADDYCOACH_MAINTENANCE_ENABLED:false}
 
 logging:
   pattern:

@@ -94,4 +94,31 @@ set -e
 grep -q "simulated docker compose failure" "$WORKDIR/compose.err" || fail "compose failure output missing"
 pass "docker compose failure exits non-zero and blocks health check"
 
+# 4. MVP cleanup scripts exist, stay read-safe, and refuse to run without confirmation
+for script in mvp-v1-cleanup.sh mvp-v1-rollback.sh mvp-v1-verify.sh mvp-v1-recompute.sh; do
+  [[ -f "$SCRIPT_DIR/$script" ]] || fail "missing $script"
+  bash -n "$SCRIPT_DIR/$script" || fail "syntax error in $script"
+done
+for sql in mvp-v1-cleanup.sql mvp-v1-rollback.sql mvp-v1-verify.sql; do
+  [[ -f "$SCRIPT_DIR/$sql" ]] || fail "missing $sql"
+done
+grep -q "CREATE TABLE IF NOT EXISTS mvp_v1_activity_before" "$SCRIPT_DIR/mvp-v1-cleanup.sql" || fail "cleanup SQL missing snapshot table"
+grep -q "status='removed'" "$SCRIPT_DIR/mvp-v1-cleanup.sql" || fail "cleanup SQL missing plan removal"
+if grep -Eiq '^[[:space:]]*DROP TABLE|^[[:space:]]*DELETE FROM (math_|english_|mistake_entry|daily_challenge|activity_record|personal_best|dad_note|media)' "$SCRIPT_DIR"/mvp-v1-*.sql; then
+  fail "MVP SQL must not drop tables or delete historical rows"
+fi
+if grep -q "UPDATE daily_check_in SET status" "$SCRIPT_DIR"/mvp-v1-*.sql; then
+  fail "MVP SQL must not hand-edit daily_check_in.status"
+fi
+set +e
+bash "$SCRIPT_DIR/mvp-v1-cleanup.sh" >"$WORKDIR/mvp-cleanup.out" 2>"$WORKDIR/mvp-cleanup.err"
+cleanup_rc=$?
+bash "$SCRIPT_DIR/mvp-v1-rollback.sh" >"$WORKDIR/mvp-rollback.out" 2>"$WORKDIR/mvp-rollback.err"
+rollback_rc=$?
+set -e
+[[ "$cleanup_rc" -ne 0 ]] || fail "cleanup script should refuse without confirmation"
+[[ "$rollback_rc" -ne 0 ]] || fail "rollback script should refuse without confirmation"
+grep -q "DADDYCOACH_MVP_CLEANUP_CONFIRM=yes" "$WORKDIR/mvp-cleanup.err" || fail "cleanup confirmation message absent"
+pass "MVP cleanup scripts are present, syntax-clean, and confirmation-gated"
+
 echo "All deploy/local script regression tests passed."

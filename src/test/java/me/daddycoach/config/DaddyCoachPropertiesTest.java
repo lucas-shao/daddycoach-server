@@ -29,6 +29,14 @@ class DaddyCoachPropertiesTest {
   }
 
   @Test
+  void learningFeatureIsDisabledByDefault() {
+    DaddyCoachProperties props = new DaddyCoachProperties();
+    assertEquals(false, props.learningEnabled());
+    props.getFeatures().getLearning().setEnabled(true);
+    assertEquals(true, props.learningEnabled());
+  }
+
+  @Test
   void legacyAudioBackfillIsEnabledByDefault() {
     DaddyCoachProperties props = new DaddyCoachProperties();
     assertEquals(true, props.mediaLegacyAudioBackfillEnabled());

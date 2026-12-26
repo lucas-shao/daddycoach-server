@@ -31,6 +31,7 @@ public class MockAIAdapter implements AIAdapter {
       case VARIANT_GENERATE -> variants(prompt);
       case REPORT_SUMMARY -> report(prompt);
       case ENGLISH_FEEDBACK -> englishFeedback(prompt);
+      case DAILY_GREETING -> greeting(prompt);
       default -> Map.of("ok", true);
     };
     try {
@@ -146,6 +147,22 @@ public class MockAIAdapter implements AIAdapter {
     out.put("feedback", focus.isEmpty()
         ? "读得很清楚，继续保持。"
         : "我们再听一遍 usually，然后一起慢慢读。");
+    return out;
+  }
+
+  private Map<String, Object> greeting(String prompt) {
+    if (prompt.contains("__FORBIDDEN_GREETING__")) {
+      return Map.of(
+          "greetingText", "今天去做数学题吧",
+          "quoteText", "学而不思则罔",
+          "quoteAuthor", "孔子",
+          "funnyTwist", "做题也要开心");
+    }
+    Map<String, Object> out = new LinkedHashMap<>();
+    out.put("greetingText", "今天也按自己的节奏来，爸爸为你加油。");
+    out.put("quoteText", "千里之行，始于足下。");
+    out.put("quoteAuthor", "老子");
+    out.put("funnyTwist", "跳绳也是从一个开始。");
     return out;
   }
 

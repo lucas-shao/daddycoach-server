@@ -36,6 +36,9 @@ public final class ReportSummaries {
     if (facts.noPlannedPractice() && blob.contains("按计划完成了练习")) {
       return true;
     }
+    if (facts.learningHidden() && mentionsLearning(blob)) {
+      return true;
+    }
     if (facts.mathSessions() <= 0 && mentionsFabricatedMath(blob)) {
       return true;
     }
@@ -51,6 +54,17 @@ public final class ReportSummaries {
         || blob.contains("数学卡点")
         || blob.contains("数学上还在练习")
         || blob.contains("今天的数学");
+  }
+
+  private static boolean mentionsLearning(String blob) {
+    return mentionsFabricatedMath(blob)
+        || blob.contains("数学")
+        || blob.contains("英文")
+        || blob.contains("英语")
+        || blob.contains("单词")
+        || blob.contains("做题")
+        || blob.contains("跟读")
+        || blob.contains("错题");
   }
 
   @SuppressWarnings("unchecked")
@@ -77,22 +91,26 @@ public final class ReportSummaries {
       Double mathRate,
       int englishSentences,
       List<Map<String, Object>> activities,
-      String rawJson
+      String rawJson,
+      boolean learningHidden
   ) {
     static Facts from(Map<String, Object> facts) {
       Map<String, Object> source = facts == null ? Map.of() : facts;
       Map<String, Object> checkIn = asMap(source.get("checkInSummary"));
-      Map<String, Object> math = asMap(source.get("mathSummary"));
-      Map<String, Object> english = asMap(source.get("englishSummary"));
+      boolean learningHidden = source.containsKey("mathSummary") && source.get("mathSummary") == null
+          && source.containsKey("englishSummary") && source.get("englishSummary") == null;
+      Map<String, Object> math = learningHidden ? Map.of() : asMap(source.get("mathSummary"));
+      Map<String, Object> english = learningHidden ? Map.of() : asMap(source.get("englishSummary"));
       return new Facts(
           string(checkIn.get("status")),
           integer(checkIn.get("plannedCount")),
           integer(checkIn.get("completedCount")),
-          integer(math.get("sessions")),
-          decimal(math.get("firstIndependentCorrectRate")),
-          integer(english.get("distinctSentences")),
+          learningHidden ? 0 : integer(math.get("sessions")),
+          learningHidden ? null : decimal(math.get("firstIndependentCorrectRate")),
+          learningHidden ? 0 : integer(english.get("distinctSentences")),
           asMapList(source.get("activitySummary")),
-          String.valueOf(source));
+          String.valueOf(source),
+          learningHidden);
     }
 
     boolean noPlannedPractice() {
@@ -104,7 +122,7 @@ public final class ReportSummaries {
     }
 
     String summary() {
-      if (noPlannedPractice() && activities.isEmpty() && mathSessions <= 0 && englishSentences <= 0) {
+      if (noPlannedPractice() && activities.isEmpty() && (learningHidden || (mathSessions <= 0 && englishSentences <= 0))) {
         return "今天是休息日，没有安排练习。";
       }
       StringBuilder sb = new StringBuilder();
@@ -122,14 +140,14 @@ public final class ReportSummaries {
       } else if (!activities.isEmpty() && noPlannedPractice() && sb.indexOf("兴趣活动") < 0) {
         sb.append(activityPhrase());
       }
-      if (mathSessions > 0) {
+      if (!learningHidden && mathSessions > 0) {
         sb.append("数学练习了").append(mathSessions).append("次");
         if (mathRate != null) {
           sb.append("，独立首次正确率").append(Math.round(mathRate * 100)).append("%");
         }
         sb.append("。");
       }
-      if (englishSentences > 0) {
+      if (!learningHidden && englishSentences > 0) {
         sb.append("英语练习了").append(englishSentences).append("句。");
       }
       return sb.toString();
@@ -140,7 +158,7 @@ public final class ReportSummaries {
       if (!noPlannedPractice() && completedCount < plannedCount) {
         items.add(Map.of("text", "还有计划练习没有完成，可以一起看看原因。", "factRefs", List.of(1)));
       }
-      if (mathSessions > 0 && mathRate != null && mathRate < 0.8) {
+      if (!learningHidden && mathSessions > 0 && mathRate != null && mathRate < 0.8) {
         items.add(Map.of("text", "可以再看看今天的数学练习。", "factRefs", List.of(1)));
       }
       return items;

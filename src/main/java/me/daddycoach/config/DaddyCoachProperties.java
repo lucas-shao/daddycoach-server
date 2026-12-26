@@ -26,6 +26,8 @@ public class DaddyCoachProperties {
   private int parentVerificationTtlMinutes = 10;
   private int pairingTtlMinutes = 10;
   private int playbackTtlMinutes = 5;
+  private Features features = new Features();
+  private Maintenance maintenance = new Maintenance();
 
   public List<String> allowedOriginList() {
     return Arrays.stream(allowedOrigins.split(","))
@@ -118,6 +120,36 @@ public class DaddyCoachProperties {
   public void setPairingTtlMinutes(int pairingTtlMinutes) { this.pairingTtlMinutes = pairingTtlMinutes; }
   public int getPlaybackTtlMinutes() { return playbackTtlMinutes; }
   public void setPlaybackTtlMinutes(int playbackTtlMinutes) { this.playbackTtlMinutes = playbackTtlMinutes; }
+  public Features getFeatures() { return features; }
+  public void setFeatures(Features features) { this.features = features; }
+  public Maintenance getMaintenance() { return maintenance; }
+  public void setMaintenance(Maintenance maintenance) { this.maintenance = maintenance; }
+
+  public boolean learningEnabled() {
+    return features != null && features.getLearning() != null && features.getLearning().isEnabled();
+  }
+
+  public boolean maintenanceEnabled() {
+    return maintenance != null && maintenance.isEnabled();
+  }
+
+  public static class Features {
+    private Learning learning = new Learning();
+    public Learning getLearning() { return learning; }
+    public void setLearning(Learning learning) { this.learning = learning; }
+  }
+
+  public static class Learning {
+    private boolean enabled = false;
+    public boolean isEnabled() { return enabled; }
+    public void setEnabled(boolean enabled) { this.enabled = enabled; }
+  }
+
+  public static class Maintenance {
+    private boolean enabled = false;
+    public boolean isEnabled() { return enabled; }
+    public void setEnabled(boolean enabled) { this.enabled = enabled; }
+  }
 
   public static class Media {
     private String publicBaseUrl = "";

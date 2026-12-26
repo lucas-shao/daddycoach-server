@@ -16,6 +16,7 @@ import me.daddycoach.common.ApiException;
 import me.daddycoach.common.Graphemes;
 import me.daddycoach.common.Times;
 import me.daddycoach.common.Ulids;
+import me.daddycoach.learning.LearningScope;
 import me.daddycoach.security.AuthPrincipal;
 import org.springframework.context.annotation.Lazy;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -27,18 +28,22 @@ public class PlanService {
   private final JdbcTemplate jdbc;
   private final Clock clock;
   private final CheckInService checkInService;
+  private final LearningScope learningScope;
 
-  public PlanService(JdbcTemplate jdbc, Clock clock, @Lazy CheckInService checkInService) {
+  public PlanService(JdbcTemplate jdbc, Clock clock, @Lazy CheckInService checkInService, LearningScope learningScope) {
     this.jdbc = jdbc;
     this.clock = clock;
     this.checkInService = checkInService;
+    this.learningScope = learningScope;
   }
 
   public Map<String, Object> listActivityTypes(AuthPrincipal principal) {
     AuthService.requireDadOrDevice(principal);
-    List<Map<String, Object>> items = jdbc.query(
-        "SELECT * FROM activity_type WHERE family_id = ? ORDER BY is_preset DESC, created_at",
-        (rs, i) -> typeView(rs), principal.familyId());
+    String sql = learningScope.disabled()
+        ? "SELECT * FROM activity_type WHERE family_id = ? AND " + learningScope.visibleTypeSql("activity_type")
+            + " ORDER BY is_preset DESC, created_at"
+        : "SELECT * FROM activity_type WHERE family_id = ? ORDER BY is_preset DESC, created_at";
+    List<Map<String, Object>> items = jdbc.query(sql, (rs, i) -> typeView(rs), principal.familyId());
     return Map.of("items", items);
   }
 
@@ -53,6 +58,11 @@ public class PlanService {
     if (Set.of("数学", "英文").contains(name)) {
       throw ApiException.conflict("STATE_CONFLICT", "不能与数学或英文同名", null);
     }
+    learningScope.rejectLearningMutation(
+        name,
+        body.get("code") == null ? null : String.valueOf(body.get("code")),
+        body.get("category") == null ? null : String.valueOf(body.get("category")),
+        body.get("metricType") == null ? null : String.valueOf(body.get("metricType")));
     Integer dup = jdbc.queryForObject(
         "SELECT COUNT(*) FROM activity_type WHERE family_id = ? AND is_active = true AND lower(name) = lower(?)",
         Integer.class, principal.familyId(), name);
@@ -84,6 +94,10 @@ public class PlanService {
   public Map<String, Object> patchActivityType(AuthPrincipal principal, String id, Map<String, Object> body) {
     AuthService.requireDevice(principal);
     Map<String, Object> row = requireType(principal.familyId(), id);
+    if (learningScope.isHiddenType(row)) {
+      throw new me.daddycoach.common.ApiException(
+          org.springframework.http.HttpStatus.UNPROCESSABLE_ENTITY, "VALIDATION_FAILED", "不能修改或重新启用学科学习项目");
+    }
     int current = ((Number) row.get("version")).intValue();
     int version = body.get("version") == null ? -1 : ((Number) body.get("version")).intValue();
     if (version != current) {
@@ -97,8 +111,17 @@ public class PlanService {
       }
     }
     String name = body.get("name") == null ? (String) row.get("name") : String.valueOf(body.get("name")).trim();
+    learningScope.rejectLearningMutation(name, (String) row.get("code"), (String) row.get("category"), (String) row.get("metric_type"));
+    if (learningScope.disabled() && LearningScope.LEARNING_NAMES.contains(name)) {
+      throw new me.daddycoach.common.ApiException(
+          org.springframework.http.HttpStatus.UNPROCESSABLE_ENTITY, "VALIDATION_FAILED", "不能与数学或英文同名");
+    }
     String icon = body.get("iconKey") == null ? (String) row.get("icon_key") : String.valueOf(body.get("iconKey"));
     boolean active = body.get("isActive") == null ? (Boolean) row.get("is_active") : Boolean.TRUE.equals(body.get("isActive"));
+    if (learningScope.disabled() && active && learningScope.isLearningType(row)) {
+      throw new me.daddycoach.common.ApiException(
+          org.springframework.http.HttpStatus.UNPROCESSABLE_ENTITY, "VALIDATION_FAILED", "不能重新启用学科学习项目");
+    }
     if (!active && Boolean.TRUE.equals(row.get("is_active"))) {
       boolean remove = Boolean.TRUE.equals(body.get("removeFutureItems"));
       if (!remove) {
@@ -142,6 +165,9 @@ public class PlanService {
     AuthService.requireDevice(principal);
     requireMonday(weekStart);
     LocalDate today = Times.businessDate(clock);
+    @SuppressWarnings("unchecked")
+    List<Map<String, Object>> incomingDays = (List<Map<String, Object>>) body.getOrDefault("days", List.of());
+    validateWeekItems(principal.familyId(), weekStart, today, incomingDays);
     List<Map<String, Object>> existing = jdbc.queryForList(
         "SELECT * FROM weekly_plan WHERE child_id = ? AND week_start = ?",
         principal.childId(), java.sql.Date.valueOf(weekStart));
@@ -173,8 +199,7 @@ public class PlanService {
       planId = (String) plan.get("id");
       jdbc.update("UPDATE weekly_plan SET version = version + 1, saved_at = now(), updated_at = now() WHERE id = ?", planId);
     }
-    @SuppressWarnings("unchecked")
-    List<Map<String, Object>> days = (List<Map<String, Object>>) body.getOrDefault("days", List.of());
+    List<Map<String, Object>> days = incomingDays;
     for (Map<String, Object> day : days) {
       LocalDate date = LocalDate.parse(String.valueOf(day.get("businessDate")));
       if (date.isBefore(weekStart) || date.isAfter(weekStart.plusDays(6))) {
@@ -214,7 +239,7 @@ public class PlanService {
       if (!sourcePlans.isEmpty()) {
         List<Map<String, Object>> srcItems = jdbc.queryForList(
             """
-            SELECT i.*, t.is_active FROM weekly_plan_item i
+            SELECT i.*, t.is_active, t.code, t.category, t.metric_type, t.name FROM weekly_plan_item i
             JOIN activity_type t ON t.id = i.activity_type_id
             WHERE i.weekly_plan_id = ? AND i.business_date = ? AND i.status <> 'removed'
             """,
@@ -223,7 +248,7 @@ public class PlanService {
             "SELECT activity_type_id FROM weekly_plan_item WHERE child_id = ? AND business_date = ? AND status <> 'removed'",
             (rs, n) -> rs.getString(1), principal.childId(), java.sql.Date.valueOf(targetDate)));
         for (Map<String, Object> item : srcItems) {
-          if (!Boolean.TRUE.equals(item.get("is_active"))) {
+          if (!Boolean.TRUE.equals(item.get("is_active")) || learningScope.isHiddenType(item)) {
             skipped++;
             continue;
           }
@@ -291,7 +316,7 @@ public class PlanService {
           """
           SELECT i.*, t.code, t.name FROM weekly_plan_item i
           JOIN activity_type t ON t.id = i.activity_type_id
-          WHERE i.weekly_plan_id = ? AND i.business_date = ? AND i.status <> 'removed'
+          WHERE i.weekly_plan_id = ? AND i.business_date = ? AND """ + " " + learningScope.visiblePlanItemSql("i", "t") + """
           ORDER BY i.display_order
           """,
           (rs, n) -> {
@@ -337,6 +362,27 @@ public class PlanService {
       days.add(day);
     }
     return days;
+  }
+
+  private void validateWeekItems(String familyId, LocalDate weekStart, LocalDate today, List<Map<String, Object>> days) {
+    if (learningScope.enabled() || days == null) {
+      return;
+    }
+    for (Map<String, Object> day : days) {
+      LocalDate date = LocalDate.parse(String.valueOf(day.get("businessDate")));
+      if (date.isBefore(weekStart) || date.isAfter(weekStart.plusDays(6)) || date.isBefore(today)) {
+        continue;
+      }
+      @SuppressWarnings("unchecked")
+      List<Map<String, Object>> items = (List<Map<String, Object>>) day.getOrDefault("items", List.of());
+      for (Map<String, Object> item : items) {
+        String typeId = String.valueOf(item.get("activityTypeId"));
+        Map<String, Object> type = learningScope.findType(familyId, typeId);
+        if (learningScope.isPlanRejected(type)) {
+          throw ApiException.validation("计划包含当前不可用的项目", List.of(new ApiError("activityTypeId", typeId)));
+        }
+      }
+    }
   }
 
   private void requireMonday(LocalDate weekStart) {
