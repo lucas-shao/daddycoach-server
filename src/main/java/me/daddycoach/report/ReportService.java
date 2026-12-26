@@ -17,14 +17,12 @@ import me.daddycoach.checkin.CheckInService;
 import me.daddycoach.common.ApiException;
 import me.daddycoach.common.Jsons;
 import me.daddycoach.common.Times;
-import me.daddycoach.common.Ulids;
 import me.daddycoach.config.DaddyCoachProperties;
 import me.daddycoach.math.MathService;
 import me.daddycoach.note.DadNoteService;
 import me.daddycoach.security.AuthPrincipal;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
 
 @Service
 public class ReportService {
@@ -50,11 +48,9 @@ public class ReportService {
     this.mathService = mathService;
   }
 
-  @Transactional
   public Map<String, Object> report(AuthPrincipal principal, LocalDate date) {
     AuthService.requireDad(principal);
-    checkInService.ensureAssignment(principal.childId(), date);
-    Map<String, Object> checkIn = checkInService.recompute(principal.childId(), date);
+    Map<String, Object> checkIn = checkInService.view(principal.childId(), date);
     LocalDate today = Times.businessDate(clock);
     Map<String, Object> data = new LinkedHashMap<>();
     data.put("businessDate", date.toString());
@@ -78,7 +74,6 @@ public class ReportService {
     data.put("dadNoteTranscriptionAvailable", props.isWhisperDeployed());
     data.put("generatedAt", Times.format(clock.instant()));
     data.put("sourceVersion", sourceVersion(principal.childId(), date));
-    persist(principal.childId(), date, data);
     return data;
   }
 
@@ -388,40 +383,6 @@ public class ReportService {
         "SELECT COUNT(*) FROM math_session WHERE child_id = ? AND business_date = ?",
         Integer.class, childId, java.sql.Date.valueOf(date));
     return (check == null ? 1 : check) + (math == null ? 0 : math);
-  }
-
-  private void persist(String childId, LocalDate date, Map<String, Object> data) {
-    List<Map<String, Object>> existing = jdbc.queryForList(
-        "SELECT id FROM daily_report WHERE child_id = ? AND business_date = ?",
-        childId, java.sql.Date.valueOf(date));
-    if (existing.isEmpty()) {
-      jdbc.update(
-          """
-          INSERT INTO daily_report (id, child_id, business_date, check_in_summary, weekly_plan_summary, activity_summary, pb_events,
-            optional_assignment_summary, challenge_summary, math_summary, english_summary, summary, attention_items, source_version)
-          VALUES (?,?,?,?::jsonb,?::jsonb,?::jsonb,?::jsonb,?::jsonb,?::jsonb,?::jsonb,?::jsonb,?,?::jsonb,?)
-          """,
-          Ulids.next(), childId, java.sql.Date.valueOf(date),
-          jsons.write(data.get("checkInSummary")), jsons.write(data.get("weeklyPlanSummary")),
-          jsons.write(data.get("activitySummary")), jsons.write(data.get("pbEvents")),
-          jsons.write(data.get("optionalAssignmentSummary")), jsons.write(data.get("challengeSummary")),
-          jsons.write(data.get("mathSummary")), jsons.write(data.get("englishSummary")),
-          data.get("summary"), jsons.write(data.get("attentionItems")), data.get("sourceVersion"));
-    } else {
-      jdbc.update(
-          """
-          UPDATE daily_report SET check_in_summary=?::jsonb, weekly_plan_summary=?::jsonb, activity_summary=?::jsonb, pb_events=?::jsonb,
-            optional_assignment_summary=?::jsonb, challenge_summary=?::jsonb, math_summary=?::jsonb, english_summary=?::jsonb,
-            summary=?, attention_items=?::jsonb, generated_at=now(), source_version=?
-          WHERE child_id=? AND business_date=?
-          """,
-          jsons.write(data.get("checkInSummary")), jsons.write(data.get("weeklyPlanSummary")),
-          jsons.write(data.get("activitySummary")), jsons.write(data.get("pbEvents")),
-          jsons.write(data.get("optionalAssignmentSummary")), jsons.write(data.get("challengeSummary")),
-          jsons.write(data.get("mathSummary")), jsons.write(data.get("englishSummary")),
-          data.get("summary"), jsons.write(data.get("attentionItems")), data.get("sourceVersion"),
-          childId, java.sql.Date.valueOf(date));
-    }
   }
 
   private Map<String, Object> jsonMap(Object raw) {

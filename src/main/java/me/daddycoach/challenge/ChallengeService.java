@@ -238,7 +238,6 @@ public class ChallengeService {
   }
 
   public Map<String, Object> homeSummary(String childId, LocalDate date) {
-    ensureGenerated(childId, date);
     Integer total = jdbc.queryForObject(
         "SELECT COUNT(*) FROM daily_challenge WHERE child_id = ? AND business_date = ?",
         Integer.class, childId, java.sql.Date.valueOf(date));
