@@ -153,7 +153,8 @@ public class ActivityService {
     recalcPb(principal.childId(), type);
     LocalDate date = ((java.sql.Date) rec.get("business_date")).toLocalDate();
     checkInService.recompute(principal.childId(), date);
-    return response(principal, id, type, currentPb(principal.childId(), (String) type.get("id")), date);
+    Map<String, Object> patched = record(principal.childId(), id);
+    return response(principal, id, type, pbAfterPatch(principal.childId(), type, patched), date);
   }
 
   @Transactional
@@ -398,6 +399,31 @@ public class ActivityService {
         "recordId", pb.getFirst().get("record_id"),
         "achievedAt", Times.format(((java.sql.Timestamp) pb.getFirst().get("achieved_at")).toInstant())
     ));
+  }
+
+  private Map<String, Object> pbAfterPatch(String childId, Map<String, Object> type, Map<String, Object> rec) {
+    Map<String, Object> current = currentPb(childId, (String) type.get("id"));
+    if (!Boolean.TRUE.equals(type.get("pb_enabled")) || Boolean.TRUE.equals(rec.get("time_unconfirmed"))) {
+      return current;
+    }
+    if (!Boolean.TRUE.equals(rec.get("is_breakthrough"))) {
+      return current;
+    }
+    List<Map<String, Object>> events = jdbc.queryForList(
+        "SELECT * FROM personal_best_event WHERE record_id = ? AND valid = true ORDER BY created_at DESC LIMIT 1",
+        rec.get("id"));
+    if (events.isEmpty()) {
+      return current;
+    }
+    Map<String, Object> event = events.getFirst();
+    Map<String, Object> result = new LinkedHashMap<>(current);
+    result.put("pbOutcome", "breakthrough");
+    result.put("breakthroughEvent", Map.of(
+        "id", event.get("id"),
+        "previousValue", ((Number) event.get("previous_value")).intValue(),
+        "newValue", ((Number) event.get("new_value")).intValue(),
+        "delta", ((Number) event.get("delta")).intValue()));
+    return result;
   }
 
   private String resolveSource(String childId, String typeId, LocalDate date, String planItemId) {

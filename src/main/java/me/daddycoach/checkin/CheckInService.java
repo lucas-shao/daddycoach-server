@@ -409,13 +409,39 @@ public class CheckInService {
 
   private List<Map<String, Object>> reasons(String childId, LocalDate date) {
     return jdbc.query(
-        "SELECT id, target_item_ids, status, version FROM incomplete_reason WHERE child_id = ? AND business_date = ? AND status = 'active'",
+        """
+        SELECT id, target_item_ids, status, version, transcript, reason_tag, voice_asset_id, duration_sec,
+               content_deleted, content_deleted_at
+        FROM incomplete_reason
+        WHERE child_id = ? AND business_date = ? AND status = 'active'
+        """,
         (rs, i) -> {
-          Map<String, Object> item = new LinkedHashMap<>();
+          boolean contentDeleted = rs.getBoolean("content_deleted") || rs.getTimestamp("content_deleted_at") != null;
+          Map<String, Object> item = new ApiDataMap();
           item.put("id", rs.getString("id"));
           item.put("targetItemIds", filterVisibleItemIds(jsons.stringList(rs.getString("target_item_ids"))));
           item.put("status", rs.getString("status"));
           item.put("version", rs.getInt("version"));
+          item.put("contentDeleted", contentDeleted);
+          if (contentDeleted) {
+            item.put("transcript", null);
+            item.put("reasonTag", null);
+            item.put("hasVoice", false);
+            item.put("durationSec", null);
+          } else {
+            item.put("transcript", rs.getString("transcript"));
+            item.put("reasonTag", rs.getString("reason_tag"));
+            boolean hasVoice = rs.getString("voice_asset_id") != null;
+            item.put("hasVoice", hasVoice);
+            Integer durationSec = null;
+            if (hasVoice) {
+              Object duration = rs.getObject("duration_sec");
+              if (duration instanceof Number number) {
+                durationSec = number.intValue();
+              }
+            }
+            item.put("durationSec", durationSec);
+          }
           return item;
         },
         childId, java.sql.Date.valueOf(date));
