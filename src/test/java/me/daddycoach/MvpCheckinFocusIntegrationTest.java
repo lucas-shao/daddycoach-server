@@ -186,7 +186,13 @@ class MvpCheckinFocusIntegrationTest {
             .content("{\"version\":" + weekVersion + ",\"days\":[{\"businessDate\":\"" + today
                 + "\",\"items\":[{\"activityTypeId\":\"" + pianoId + "\",\"requirementType\":\"MANDATORY\"},"
                 + "{\"activityTypeId\":\"" + ropeId + "\",\"requirementType\":\"OPTIONAL_POOL\"}]}]}"))
-        .andExpect(status().isOk());
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.data.days[?(@.businessDate=='" + today + "')].items[*].requirementType")
+            .value(org.hamcrest.Matchers.everyItem(org.hamcrest.Matchers.is("MANDATORY"))))
+        .andExpect(jsonPath("$.data.days[?(@.businessDate=='" + today + "')].mandatoryCount")
+            .value(org.hamcrest.Matchers.hasItem(2)))
+        .andExpect(jsonPath("$.data.days[?(@.businessDate=='" + today + "')].poolCount")
+            .value(org.hamcrest.Matchers.hasItem(0)));
 
     String childId = jdbc.queryForObject("SELECT id FROM child_profile", String.class);
     String planId = jdbc.queryForObject("SELECT id FROM weekly_plan WHERE week_start = ?", String.class, java.sql.Date.valueOf(weekStart));
@@ -250,12 +256,17 @@ class MvpCheckinFocusIntegrationTest {
         .andExpect(jsonPath("$.data.greeting").isMap())
         .andExpect(jsonPath("$.data.plan").isMap())
         .andExpect(jsonPath("$.data.checkIn").isMap())
-        .andExpect(jsonPath("$.data.plan.mandatory[?(@.code=='math')]").isEmpty());
+        .andExpect(jsonPath("$.data.plan.mandatory[?(@.code=='math')]").isEmpty())
+        .andExpect(jsonPath("$.data.plan.items[?(@.code=='math')]").isEmpty())
+        .andExpect(jsonPath("$.data.plan.items[?(@.code=='english')]").isEmpty())
+        .andExpect(jsonPath("$.data.plan.optional.length()").value(0));
 
     mvc.perform(get("/api/v1/check-ins/" + today).header("Authorization", "Bearer " + device.token))
         .andExpect(status().isOk())
         .andExpect(jsonPath("$.data.challenge").value((Object) null))
-        .andExpect(jsonPath("$.data.mandatory[?(@.code=='math')]").isEmpty());
+        .andExpect(jsonPath("$.data.mandatory[?(@.code=='math')]").isEmpty())
+        .andExpect(jsonPath("$.data.items[?(@.code=='math')]").isEmpty())
+        .andExpect(jsonPath("$.data.optional.length()").value(0));
 
     mvc.perform(get("/api/v1/reports/" + today).cookie(dad.cookie))
         .andExpect(status().isOk())
@@ -323,6 +334,50 @@ class MvpCheckinFocusIntegrationTest {
     assertEquals(checkInsBefore, jdbc.queryForObject("SELECT COUNT(*) FROM daily_check_in", Integer.class));
     assertEquals(version, jdbc.queryForObject(
         "SELECT version FROM daily_check_in WHERE business_date = ?", Integer.class, java.sql.Date.valueOf(today)));
+  }
+
+  @Test
+  void hiddenItemsSurvivePlanSaveAndVersionConflictRollsBack() throws Exception {
+    login();
+    Device device = bindDirect();
+    LocalDate today = LocalDate.now(SHANGHAI);
+    LocalDate weekStart = today.with(java.time.DayOfWeek.MONDAY);
+    String pianoId = typeId("piano");
+    String mathId = typeId("math");
+    String childId = jdbc.queryForObject("SELECT id FROM child_profile", String.class);
+    String familyId = jdbc.queryForObject("SELECT family_id FROM child_profile", String.class);
+    String planId = Ulids.next();
+    jdbc.update(
+        "INSERT INTO weekly_plan (id, family_id, child_id, week_start, week_end, status, version) VALUES (?,?,?,?,?,'saved',1)",
+        planId, familyId, childId, java.sql.Date.valueOf(weekStart), java.sql.Date.valueOf(weekStart.plusDays(6)));
+    String mathItem = Ulids.next();
+    jdbc.update(
+        """
+        INSERT INTO weekly_plan_item (id, weekly_plan_id, child_id, business_date, activity_type_id, requirement_type, status)
+        VALUES (?,?,?,?,?,'MANDATORY','pending')
+        """,
+        mathItem, planId, childId, java.sql.Date.valueOf(today), mathId);
+
+    mvc.perform(put("/api/v1/weekly-plans/" + weekStart)
+            .header("Authorization", "Bearer " + device.token)
+            .header("Idempotency-Key", UUID.randomUUID().toString())
+            .contentType(MediaType.APPLICATION_JSON)
+            .content("{\"version\":1,\"days\":[{\"businessDate\":\"" + today
+                + "\",\"items\":[{\"activityTypeId\":\"" + pianoId + "\"}]}]}"))
+        .andExpect(status().isOk());
+    assertEquals("pending", jdbc.queryForObject(
+        "SELECT status FROM weekly_plan_item WHERE id = ?", String.class, mathItem));
+
+    mvc.perform(put("/api/v1/weekly-plans/" + weekStart)
+            .header("Authorization", "Bearer " + device.token)
+            .header("Idempotency-Key", UUID.randomUUID().toString())
+            .contentType(MediaType.APPLICATION_JSON)
+            .content("{\"version\":1,\"days\":[{\"businessDate\":\"" + today + "\",\"items\":[]}]}"))
+        .andExpect(status().isConflict())
+        .andExpect(jsonPath("$.code").value("VERSION_CONFLICT"));
+    assertEquals(2, jdbc.queryForObject("SELECT version FROM weekly_plan WHERE id = ?", Integer.class, planId));
+    assertEquals("pending", jdbc.queryForObject(
+        "SELECT status FROM weekly_plan_item WHERE id = ?", String.class, mathItem));
   }
 
   @Test
@@ -411,6 +466,20 @@ class MvpCheckinFocusIntegrationTest {
     MvcResult sess = mvc.perform(get("/api/v1/auth/session").cookie(session)).andExpect(status().isOk()).andReturn();
     String latest = mapper.readTree(sess.getResponse().getContentAsString()).path("data").path("csrfToken").asText();
     return new Session(session, latest);
+  }
+
+  private Device bindDirect() {
+    jdbc.update("UPDATE device_binding SET revoked_at = now() WHERE revoked_at IS NULL");
+    String token = "mvp-flat-" + UUID.randomUUID();
+    String bindingId = Ulids.next();
+    jdbc.update(
+        """
+        INSERT INTO device_binding (id, family_id, device_id, token_digest, device_name, bound_at, last_seen_at)
+        VALUES (?,?,?,?,?, now(), now())
+        """,
+        bindingId, jdbc.queryForObject("SELECT id FROM family", String.class), "mvp-flat-" + UUID.randomUUID(),
+        Hashes.sha256Hex(token), "iPad");
+    return new Device(token, bindingId);
   }
 
   private Device bind(Session dad) throws Exception {

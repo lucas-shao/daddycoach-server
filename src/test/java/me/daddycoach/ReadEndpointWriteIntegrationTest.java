@@ -2,7 +2,6 @@ package me.daddycoach;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -175,26 +174,34 @@ class ReadEndpointWriteIntegrationTest {
     LocalDate today = LocalDate.now(SHANGHAI);
     insertPlanWithoutAssignment(today, true);
 
-    MvcResult home = mvc.perform(get("/api/v1/home").header("Authorization", "Bearer " + device.token))
+    mvc.perform(get("/api/v1/home").header("Authorization", "Bearer " + device.token))
         .andExpect(status().isOk())
-        .andExpect(jsonPath("$.data.optionalAssignment.id").isString())
-        .andExpect(jsonPath("$.data.optionalAssignment.version").value(1))
-        .andReturn();
-    JsonNode homeAssignment = mapper.readTree(home.getResponse().getContentAsString())
-        .path("data").path("optionalAssignment");
-    String computedId = homeAssignment.path("id").asText();
-    assertFalse(computedId.isBlank());
-    assertTrue(computedId.length() <= 26);
-    String shownItem = homeAssignment.path("assignedItemIds").get(0).asText();
+        .andExpect(jsonPath("$.data.optionalAssignment").value((Object) null))
+        .andExpect(jsonPath("$.data.plan.items.length()").value(3))
+        .andExpect(jsonPath("$.data.plan.mandatory.length()").value(3))
+        .andExpect(jsonPath("$.data.plan.optional.length()").value(0));
 
     MvcResult assignment = mvc.perform(get("/api/v1/daily-optional-assignments")
             .header("Authorization", "Bearer " + device.token))
         .andExpect(status().isOk())
-        .andExpect(jsonPath("$.data.id").value(computedId))
+        .andExpect(jsonPath("$.data.id").isString())
         .andExpect(jsonPath("$.data.version").value(1))
-        .andExpect(jsonPath("$.data.assignedItemIds[0]").value(shownItem))
+        .andExpect(jsonPath("$.data.assignedItemIds.length()").value(0))
+        .andExpect(jsonPath("$.data.assignedItems.length()").value(0))
+        .andExpect(jsonPath("$.data.startedItemIds.length()").value(0))
+        .andExpect(jsonPath("$.data.replacementHistory.length()").value(0))
+        .andExpect(jsonPath("$.data.swapRemaining").value(0))
+        .andExpect(jsonPath("$.data.swapUsed").value(false))
+        .andExpect(jsonPath("$.data.canSwap").value(false))
+        .andExpect(jsonPath("$.data.locked").value(true))
         .andReturn();
-    assertEquals(computedId, mapper.readTree(assignment.getResponse().getContentAsString()).path("data").path("id").asText());
+    String computedId = mapper.readTree(assignment.getResponse().getContentAsString()).path("data").path("id").asText();
+    assertFalse(computedId.isBlank());
+    assertTrue(computedId.length() <= 26);
+    mvc.perform(get("/api/v1/daily-optional-assignments")
+            .header("Authorization", "Bearer " + device.token))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.data.id").value(computedId));
     assertEquals(0, count("daily_optional_assignment"));
     assertEquals(0, count("daily_check_in"));
   }
@@ -214,34 +221,38 @@ class ReadEndpointWriteIntegrationTest {
         .andReturn();
     JsonNode beforeData = mapper.readTree(before.getResponse().getContentAsString()).path("data");
     String computedId = beforeData.path("id").asText();
-    String shownItem = beforeData.path("assignedItemIds").get(0).asText();
     assertEquals(0, count("daily_optional_assignment"));
+    List<Map<String, Object>> itemsBefore = jdbc.queryForList(
+        "SELECT id, status, requirement_type, updated_at FROM weekly_plan_item ORDER BY id");
 
-    MvcResult swapped = mvc.perform(post("/api/v1/daily-optional-assignments/" + computedId + "/swap")
+    mvc.perform(post("/api/v1/daily-optional-assignments/" + computedId + "/swap")
             .header("Authorization", "Bearer " + device.token)
             .header("Idempotency-Key", UUID.randomUUID().toString())
             .contentType(MediaType.APPLICATION_JSON)
-            .content("{\"version\":1,\"planItemId\":\"" + shownItem + "\"}"))
-        .andExpect(status().isOk())
-        .andExpect(jsonPath("$.data.id").isString())
-        .andExpect(jsonPath("$.data.swapUsed").value(true))
-        .andReturn();
-    JsonNode swappedData = mapper.readTree(swapped.getResponse().getContentAsString()).path("data");
-    String persistedId = swappedData.path("id").asText();
-    String swappedItem = swappedData.path("assignedItemIds").get(0).asText();
-    assertFalse(persistedId.isBlank());
-    assertNotEquals(shownItem, swappedItem);
-    assertEquals(1, jdbc.queryForObject(
-        "SELECT COUNT(*) FROM daily_optional_assignment WHERE business_date = ?",
-        Integer.class, java.sql.Date.valueOf(today)));
+            .content("{\"version\":1,\"planItemId\":\"unused\"}"))
+        .andExpect(status().isConflict())
+        .andExpect(jsonPath("$.code").value("STATE_CONFLICT"))
+        .andExpect(jsonPath("$.message").value("计划已更新，请刷新今日计划"));
+    mvc.perform(post("/api/v1/daily-optional-assignments/" + computedId + "/start")
+            .header("Authorization", "Bearer " + device.token)
+            .header("Idempotency-Key", UUID.randomUUID().toString())
+            .contentType(MediaType.APPLICATION_JSON)
+            .content("{\"version\":1,\"planItemId\":\"unused\"}"))
+        .andExpect(status().isConflict())
+        .andExpect(jsonPath("$.code").value("STATE_CONFLICT"))
+        .andExpect(jsonPath("$.message").value("计划已更新，请刷新今日计划"));
 
+    assertEquals(0, count("daily_optional_assignment"));
+    assertEquals(0, count("daily_check_in"));
+    assertEquals(itemsBefore, jdbc.queryForList(
+        "SELECT id, status, requirement_type, updated_at FROM weekly_plan_item ORDER BY id"));
     mvc.perform(get("/api/v1/daily-optional-assignments").header("Authorization", "Bearer " + device.token))
         .andExpect(status().isOk())
-        .andExpect(jsonPath("$.data.id").value(persistedId))
-        .andExpect(jsonPath("$.data.assignedItemIds[0]").value(swappedItem));
+        .andExpect(jsonPath("$.data.id").value(computedId))
+        .andExpect(jsonPath("$.data.assignedItemIds.length()").value(0));
     mvc.perform(get("/api/v1/home").header("Authorization", "Bearer " + device.token))
         .andExpect(status().isOk())
-        .andExpect(jsonPath("$.data.optionalAssignment.id").value(persistedId));
+        .andExpect(jsonPath("$.data.optionalAssignment").value((Object) null));
   }
 
   @Test

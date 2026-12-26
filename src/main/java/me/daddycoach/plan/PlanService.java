@@ -11,6 +11,7 @@ import java.util.Map;
 import java.util.Set;
 import me.daddycoach.auth.AuthService;
 import me.daddycoach.checkin.CheckInService;
+import me.daddycoach.common.ApiDataMap;
 import me.daddycoach.common.ApiError;
 import me.daddycoach.common.ApiException;
 import me.daddycoach.common.Graphemes;
@@ -215,11 +216,13 @@ public class PlanService {
       }
       replaceDay(principal, planId, date, items);
     }
-    checkInService.ensureAssignment(principal.childId(), today);
-    checkInService.recompute(principal.childId(), today);
-    Map<String, Object> result = getWeek(principal, weekStart);
+    boolean involvesToday = days.stream().anyMatch(day -> today.equals(LocalDate.parse(String.valueOf(day.get("businessDate")))));
+    if (involvesToday) {
+      checkInService.recompute(principal.childId(), today);
+    }
+    Map<String, Object> result = new ApiDataMap(getWeek(principal, weekStart));
     result.put("checkIn", checkInService.view(principal.childId(), today));
-    result.put("optionalAssignment", checkInService.assignmentView(principal.childId(), today));
+    result.put("optionalAssignment", null);
     return result;
   }
 
@@ -242,6 +245,7 @@ public class PlanService {
             SELECT i.*, t.is_active, t.code, t.category, t.metric_type, t.name FROM weekly_plan_item i
             JOIN activity_type t ON t.id = i.activity_type_id
             WHERE i.weekly_plan_id = ? AND i.business_date = ? AND i.status <> 'removed'
+            ORDER BY i.display_order, i.id
             """,
             sourcePlans.getFirst().get("id"), java.sql.Date.valueOf(sourceDate));
         Set<String> targetTypes = new HashSet<>(jdbc.query(
@@ -254,7 +258,7 @@ public class PlanService {
           }
           Map<String, Object> view = new LinkedHashMap<>();
           view.put("activityTypeId", item.get("activity_type_id"));
-          view.put("requirementType", item.get("requirement_type"));
+          view.put("requirementType", "MANDATORY");
           view.put("conflict", targetTypes.contains(item.get("activity_type_id")) ? "kept_target_type" : null);
           items.add(view);
         }
@@ -271,40 +275,63 @@ public class PlanService {
 
   private void replaceDay(AuthPrincipal principal, String planId, LocalDate date, List<Map<String, Object>> items) {
     List<Map<String, Object>> current = jdbc.queryForList(
-        "SELECT * FROM weekly_plan_item WHERE weekly_plan_id = ? AND business_date = ? AND status <> 'removed'",
+        """
+        SELECT i.*, t.code, t.category, t.metric_type, t.name, t.is_active
+        FROM weekly_plan_item i
+        JOIN activity_type t ON t.id = i.activity_type_id
+        WHERE i.weekly_plan_id = ? AND i.business_date = ? AND i.status <> 'removed'
+        """,
         planId, java.sql.Date.valueOf(date));
     Set<String> incomingTypes = new HashSet<>();
     int order = 0;
     for (Map<String, Object> item : items) {
       String typeId = String.valueOf(item.get("activityTypeId"));
       incomingTypes.add(typeId);
-      String req = item.get("requirementType") == null ? "MANDATORY" : String.valueOf(item.get("requirementType"));
       Map<String, Object> found = current.stream().filter(c -> typeId.equals(c.get("activity_type_id"))).findFirst().orElse(null);
       if (found == null) {
-        String status = "OPTIONAL_POOL".equals(req) ? "candidate" : "pending";
         jdbc.update(
             """
             INSERT INTO weekly_plan_item (id, weekly_plan_id, child_id, business_date, activity_type_id, requirement_type, display_order, status)
             VALUES (?,?,?,?,?,?,?,?)
             """,
-            Ulids.next(), planId, principal.childId(), java.sql.Date.valueOf(date), typeId, req, order++, status);
+            Ulids.next(), planId, principal.childId(), java.sql.Date.valueOf(date), typeId, "MANDATORY", order++, "pending");
+      } else if (isProtected(found)) {
+        jdbc.update("UPDATE weekly_plan_item SET display_order=?, updated_at=now() WHERE id=?",
+            order++, found.get("id"));
       } else {
-        if (("completed".equals(found.get("status")) || found.get("locked_at") != null)
-            && !req.equals(found.get("requirement_type"))) {
-          throw ApiException.conflict("STATE_CONFLICT", "已完成或已锁定的项目不能改类", null);
-        }
-        jdbc.update("UPDATE weekly_plan_item SET requirement_type=?, display_order=?, updated_at=now() WHERE id=?",
-            req, order++, found.get("id"));
+        jdbc.update(
+            """
+            UPDATE weekly_plan_item
+            SET requirement_type='MANDATORY', display_order=?,
+                status=CASE WHEN status='candidate' THEN 'pending' ELSE status END,
+                updated_at=now()
+            WHERE id=?
+            """,
+            order++, found.get("id"));
       }
     }
     for (Map<String, Object> old : current) {
       if (!incomingTypes.contains(old.get("activity_type_id"))) {
-        if ("completed".equals(old.get("status")) || old.get("locked_at") != null) {
+        if (!isVisiblePlanItem(old)) {
+          continue;
+        }
+        if (isProtected(old)) {
           throw ApiException.conflict("STATE_CONFLICT", "已完成或已锁定的项目不能移除", null);
         }
         jdbc.update("UPDATE weekly_plan_item SET status='removed', updated_at=now() WHERE id=?", old.get("id"));
       }
     }
+  }
+
+  private boolean isProtected(Map<String, Object> item) {
+    return "completed".equals(item.get("status")) || item.get("locked_at") != null;
+  }
+
+  private boolean isVisiblePlanItem(Map<String, Object> item) {
+    if (learningScope.enabled()) {
+      return true;
+    }
+    return !learningScope.isHiddenType(item) && !learningScope.isInactive(item);
   }
 
   private List<Map<String, Object>> daysOf(String childId, LocalDate weekStart, String planId) {
@@ -317,31 +344,37 @@ public class PlanService {
           SELECT i.*, t.code, t.name FROM weekly_plan_item i
           JOIN activity_type t ON t.id = i.activity_type_id
           WHERE i.weekly_plan_id = ? AND i.business_date = ? AND """ + " " + learningScope.visiblePlanItemSql("i", "t") + """
-          ORDER BY i.display_order
+          ORDER BY i.display_order, i.id
           """,
           (rs, n) -> {
             Map<String, Object> m = new LinkedHashMap<>();
-            m.put("id", rs.getString("id"));
+            String itemId = rs.getString("id");
+            m.put("id", itemId);
             m.put("activityTypeId", rs.getString("activity_type_id"));
             m.put("code", rs.getString("code"));
             m.put("name", rs.getString("name"));
-            m.put("requirementType", rs.getString("requirement_type"));
+            m.put("requirementType", "MANDATORY");
             m.put("displayOrder", rs.getInt("display_order"));
-            m.put("status", rs.getString("status"));
+            m.put("status", checkInService.displayItemStatus(childId, itemId, date, rs.getString("status")));
             m.put("locked", rs.getTimestamp("locked_at") != null);
             return m;
           },
           planId, java.sql.Date.valueOf(date));
-      long mandatory = items.stream().filter(it -> "MANDATORY".equals(it.get("requirementType"))).count();
-      long pool = items.stream().filter(it -> "OPTIONAL_POOL".equals(it.get("requirementType"))).count();
+      List<Map<String, Object>> deduped = new ArrayList<>();
+      Set<String> seen = new HashSet<>();
+      for (Map<String, Object> item : items) {
+        if (seen.add(String.valueOf(item.get("id")))) {
+          deduped.add(item);
+        }
+      }
       Map<String, Object> day = new LinkedHashMap<>();
       day.put("businessDate", date.toString());
       day.put("editable", !date.isBefore(today));
-      day.put("isRestDay", items.isEmpty());
-      day.put("items", items);
-      day.put("mandatoryCount", mandatory);
-      day.put("poolCount", pool);
-      day.put("expectedDrawCount", pool == 0 ? 0 : 1);
+      day.put("isRestDay", deduped.isEmpty());
+      day.put("items", deduped);
+      day.put("mandatoryCount", deduped.size());
+      day.put("poolCount", 0);
+      day.put("expectedDrawCount", 0);
       days.add(day);
     }
     return days;
@@ -365,7 +398,7 @@ public class PlanService {
   }
 
   private void validateWeekItems(String familyId, LocalDate weekStart, LocalDate today, List<Map<String, Object>> days) {
-    if (learningScope.enabled() || days == null) {
+    if (days == null) {
       return;
     }
     for (Map<String, Object> day : days) {
@@ -375,11 +408,23 @@ public class PlanService {
       }
       @SuppressWarnings("unchecked")
       List<Map<String, Object>> items = (List<Map<String, Object>>) day.getOrDefault("items", List.of());
+      Set<String> seenTypes = new HashSet<>();
       for (Map<String, Object> item : items) {
         String typeId = String.valueOf(item.get("activityTypeId"));
-        Map<String, Object> type = learningScope.findType(familyId, typeId);
-        if (learningScope.isPlanRejected(type)) {
-          throw ApiException.validation("计划包含当前不可用的项目", List.of(new ApiError("activityTypeId", typeId)));
+        if (!seenTypes.add(typeId)) {
+          throw ApiException.validation("同一天不能重复安排同一项目", List.of(new ApiError("activityTypeId", typeId)));
+        }
+        if (item.get("requirementType") != null) {
+          String req = String.valueOf(item.get("requirementType"));
+          if (!"MANDATORY".equals(req) && !"OPTIONAL_POOL".equals(req)) {
+            throw ApiException.validation("项目类型无效", List.of(new ApiError("requirementType", req)));
+          }
+        }
+        if (learningScope.disabled()) {
+          Map<String, Object> type = learningScope.findType(familyId, typeId);
+          if (learningScope.isPlanRejected(type)) {
+            throw ApiException.validation("计划包含当前不可用的项目", List.of(new ApiError("activityTypeId", typeId)));
+          }
         }
       }
     }

@@ -184,7 +184,6 @@ public class IncompleteReasonService {
   }
 
   private List<String> remainingItems(String childId, LocalDate date) {
-    checkInService.ensureAssignment(childId, date);
     checkInService.recompute(childId, date);
     return checkInService.remainingItemIds(childId, date);
   }

@@ -235,15 +235,7 @@ public class ReportService {
   }
 
   private Map<String, Object> optionalSummary(String childId, LocalDate date) {
-    Map<String, Object> assignment = checkInService.assignmentView(childId, date);
-    if (assignment == null) {
-      return Map.of("assigned", List.of(), "swapped", false, "completed", 0);
-    }
-    @SuppressWarnings("unchecked")
-    List<Map<String, Object>> items = (List<Map<String, Object>>) assignment.getOrDefault("assignedItems", List.of());
-    List<String> names = items.stream().map(i -> String.valueOf(i.get("name"))).toList();
-    long completed = items.stream().filter(i -> Boolean.TRUE.equals(i.get("completed"))).count();
-    return Map.of("assigned", names, "swapped", Boolean.TRUE.equals(assignment.get("swapUsed")), "completed", completed);
+    return Map.of("assigned", List.of(), "swapped", false, "completed", 0);
   }
 
   private List<Map<String, Object>> reasons(String childId, LocalDate date) {
