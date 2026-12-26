@@ -9,6 +9,7 @@ import me.daddycoach.common.ApiException;
 import me.daddycoach.common.Jsons;
 import me.daddycoach.common.Times;
 import me.daddycoach.common.Ulids;
+import me.daddycoach.learning.LearningScope;
 import me.daddycoach.security.AuthPrincipal;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
@@ -18,14 +19,19 @@ public class JobService {
   private final JdbcTemplate jdbc;
   private final Jsons jsons;
   private final Clock clock;
+  private final LearningScope learningScope;
 
-  public JobService(JdbcTemplate jdbc, Jsons jsons, Clock clock) {
+  public JobService(JdbcTemplate jdbc, Jsons jsons, Clock clock, LearningScope learningScope) {
     this.jdbc = jdbc;
     this.jsons = jsons;
     this.clock = clock;
+    this.learningScope = learningScope;
   }
 
   public String create(AuthPrincipal principal, String jobType, Map<String, Object> input, String retryOfJobId) {
+    if (learningScope.disabled() && learningScope.isLearningJob(jobType)) {
+      throw ApiException.featureDisabled();
+    }
     String id = Ulids.next();
     jdbc.update(
         """

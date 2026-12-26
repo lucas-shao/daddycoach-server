@@ -9,6 +9,7 @@ import com.fasterxml.jackson.databind.module.SimpleModule;
 import java.io.IOException;
 import java.time.Instant;
 import java.time.OffsetDateTime;
+import me.daddycoach.common.ApiDataMap;
 import me.daddycoach.common.Times;
 import org.springframework.boot.autoconfigure.jackson.Jackson2ObjectMapperBuilderCustomizer;
 import org.springframework.context.annotation.Bean;
@@ -33,6 +34,21 @@ public class JacksonConfig {
         }
       });
       registerPgObjectSerializer(module);
+      module.addSerializer(ApiDataMap.class, new JsonSerializer<ApiDataMap>() {
+        @Override
+        public void serialize(ApiDataMap value, JsonGenerator gen, SerializerProvider serializers) throws IOException {
+          gen.writeStartObject();
+          for (var entry : value.entrySet()) {
+            gen.writeFieldName(entry.getKey());
+            if (entry.getValue() == null) {
+              gen.writeNull();
+            } else {
+              serializers.defaultSerializeValue(entry.getValue(), gen);
+            }
+          }
+          gen.writeEndObject();
+        }
+      });
       builder.modulesToInstall(module);
       builder.timeZone(java.util.TimeZone.getTimeZone(Times.SHANGHAI));
     };

@@ -17,7 +17,9 @@ import me.daddycoach.checkin.CheckInService;
 import me.daddycoach.common.ApiException;
 import me.daddycoach.common.Jsons;
 import me.daddycoach.common.Times;
+import me.daddycoach.common.ApiDataMap;
 import me.daddycoach.config.DaddyCoachProperties;
+import me.daddycoach.learning.LearningScope;
 import me.daddycoach.math.MathService;
 import me.daddycoach.note.DadNoteService;
 import me.daddycoach.security.AuthPrincipal;
@@ -34,10 +36,11 @@ public class ReportService {
   private final AIAdapter aiAdapter;
   private final DaddyCoachProperties props;
   private final MathService mathService;
+  private final LearningScope learningScope;
 
   public ReportService(JdbcTemplate jdbc, Jsons jsons, Clock clock, CheckInService checkInService,
                        DadNoteService dadNoteService, AIAdapter aiAdapter, DaddyCoachProperties props,
-                       MathService mathService) {
+                       MathService mathService, LearningScope learningScope) {
     this.jdbc = jdbc;
     this.jsons = jsons;
     this.clock = clock;
@@ -46,13 +49,14 @@ public class ReportService {
     this.aiAdapter = aiAdapter;
     this.props = props;
     this.mathService = mathService;
+    this.learningScope = learningScope;
   }
 
   public Map<String, Object> report(AuthPrincipal principal, LocalDate date) {
     AuthService.requireDad(principal);
     Map<String, Object> checkIn = checkInService.view(principal.childId(), date);
     LocalDate today = Times.businessDate(clock);
-    Map<String, Object> data = new LinkedHashMap<>();
+    Map<String, Object> data = new ApiDataMap();
     data.put("businessDate", date.toString());
     data.put("serverBusinessDate", today.toString());
     data.put("tomorrow", today.plusDays(1).toString());
@@ -62,9 +66,16 @@ public class ReportService {
     data.put("pbEvents", pbEvents(principal.childId(), date));
     data.put("optionalAssignmentSummary", optionalSummary(principal.childId(), date));
     data.put("incompleteReasons", reasons(principal.childId(), date));
-    data.put("challengeSummary", challenges(principal.childId(), date));
-    data.put("mathSummary", mathSummary(principal.childId(), date));
-    data.put("englishSummary", englishSummary(principal.childId(), date));
+    if (learningScope.enabled()) {
+      data.put("challengeSummary", challenges(principal.childId(), date));
+      data.put("mathSummary", mathSummary(principal.childId(), date));
+      data.put("englishSummary", englishSummary(principal.childId(), date));
+    } else {
+      data.put("challengeSummary", null);
+      data.put("mathSummary", null);
+      data.put("englishSummary", null);
+    }
+    stripStaleLearning(data);
     Map<String, Object> aiSummary = summarize(data);
     data.put("summary", aiSummary.get("summary"));
     data.put("attentionItems", aiSummary.get("attentionItems"));
@@ -180,6 +191,9 @@ public class ReportService {
         SELECT r.*, t.name FROM activity_record r
         JOIN activity_type t ON t.id = r.activity_type_id
         WHERE r.child_id = ? AND r.business_date = ? AND r.deleted_at IS NULL
+        """ + (learningScope.disabled()
+            ? " AND t.category <> 'learning' AND t.code NOT IN ('math','english') "
+            : "") + """
         ORDER BY r.completed_at, r.server_seq
         """,
         (rs, i) -> {
@@ -206,6 +220,9 @@ public class ReportService {
         JOIN activity_record r ON r.id = e.record_id
         JOIN activity_type t ON t.id = r.activity_type_id
         WHERE e.child_id = ? AND e.valid = true AND r.business_date = ?
+        """ + (learningScope.disabled()
+            ? " AND t.category <> 'learning' AND t.code NOT IN ('math','english') "
+            : "") + """
         ORDER BY e.achieved_at
         """,
         (rs, i) -> Map.of(
@@ -240,9 +257,9 @@ public class ReportService {
       boolean completedLater = false;
       for (String itemId : itemIds) {
         List<Map<String, Object>> found = jdbc.queryForList(
-            "SELECT i.status, t.name FROM weekly_plan_item i JOIN activity_type t ON t.id = i.activity_type_id WHERE i.id = ?",
+            "SELECT i.status, t.name, t.code, t.category, t.metric_type, t.is_active FROM weekly_plan_item i JOIN activity_type t ON t.id = i.activity_type_id WHERE i.id = ?",
             itemId);
-        if (!found.isEmpty()) {
+        if (!found.isEmpty() && !learningScope.isHiddenType(found.getFirst())) {
           names.add(String.valueOf(found.getFirst().get("name")));
           if ("completed".equals(found.getFirst().get("status"))) {
             completedLater = true;
@@ -379,10 +396,22 @@ public class ReportService {
     Integer check = jdbc.queryForObject(
         "SELECT COALESCE(MAX(version),1) FROM daily_check_in WHERE child_id = ? AND business_date = ?",
         Integer.class, childId, java.sql.Date.valueOf(date));
+    if (learningScope.disabled()) {
+      return check == null ? 1 : check;
+    }
     Integer math = jdbc.queryForObject(
         "SELECT COUNT(*) FROM math_session WHERE child_id = ? AND business_date = ?",
         Integer.class, childId, java.sql.Date.valueOf(date));
     return (check == null ? 1 : check) + (math == null ? 0 : math);
+  }
+
+  private void stripStaleLearning(Map<String, Object> data) {
+    if (learningScope.enabled()) {
+      return;
+    }
+    data.put("challengeSummary", null);
+    data.put("mathSummary", null);
+    data.put("englishSummary", null);
   }
 
   private Map<String, Object> jsonMap(Object raw) {

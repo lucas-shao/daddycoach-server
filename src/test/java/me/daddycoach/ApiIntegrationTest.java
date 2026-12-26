@@ -166,7 +166,10 @@ class ApiIntegrationTest {
 
     mvc.perform(get("/api/v1/activity-types").header("Authorization", "Bearer " + device.token))
         .andExpect(status().isOk())
-        .andExpect(jsonPath("$.data.items.length()").value(6));
+        .andExpect(jsonPath("$.data.items[?(@.code=='math')]").isEmpty())
+        .andExpect(jsonPath("$.data.items[?(@.code=='english')]").isEmpty())
+        .andExpect(jsonPath("$.data.items[?(@.code=='piano')]").isNotEmpty())
+        .andExpect(jsonPath("$.data.items[?(@.code=='rope')]").isNotEmpty());
 
     int weekVersion = mapper.readTree(mvc.perform(get("/api/v1/weekly-plans/" + weekStart)
             .header("Authorization", "Bearer " + device.token))

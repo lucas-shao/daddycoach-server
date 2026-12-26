@@ -15,6 +15,8 @@ import me.daddycoach.common.Hashes;
 import me.daddycoach.common.Jsons;
 import me.daddycoach.common.Times;
 import me.daddycoach.common.Ulids;
+import me.daddycoach.common.ApiDataMap;
+import me.daddycoach.learning.LearningScope;
 import me.daddycoach.note.DadNoteService;
 import me.daddycoach.security.AuthPrincipal;
 import org.springframework.context.annotation.Lazy;
@@ -29,20 +31,25 @@ public class CheckInService {
   private final Clock clock;
   private final DadNoteService dadNoteService;
   private final ChallengeService challengeService;
+  private final LearningScope learningScope;
+  private final GreetingService greetingService;
 
   public CheckInService(JdbcTemplate jdbc, Jsons jsons, Clock clock, @Lazy DadNoteService dadNoteService,
-                        @Lazy ChallengeService challengeService) {
+                        @Lazy ChallengeService challengeService, LearningScope learningScope,
+                        GreetingService greetingService) {
     this.jdbc = jdbc;
     this.jsons = jsons;
     this.clock = clock;
     this.dadNoteService = dadNoteService;
     this.challengeService = challengeService;
+    this.learningScope = learningScope;
+    this.greetingService = greetingService;
   }
 
   public Map<String, Object> home(AuthPrincipal principal, LocalDate date) {
     AuthService.requireDevice(principal);
     LocalDate d = date == null ? Times.businessDate(clock) : date;
-    Map<String, Object> data = new LinkedHashMap<>();
+    Map<String, Object> data = new ApiDataMap();
     data.put("businessDate", d.toString());
     data.put("greeting", greetingFor(principal.familyId(), d));
     data.put("dadNote", dadNoteService.deviceVisibleNote(principal, d));
@@ -50,8 +57,15 @@ public class CheckInService {
     data.put("checkIn", view(principal.childId(), d));
     data.put("optionalAssignment", assignmentView(principal.childId(), d));
     data.put("incompleteReasons", reasons(principal.childId(), d));
-    data.put("challenge", challengeService.homeSummary(principal.childId(), d));
-    data.put("resume", resume(principal.childId(), d));
+    if (learningScope.enabled()) {
+      data.put("challenge", challengeService.homeSummary(principal.childId(), d));
+      data.put("resume", resume(principal.childId(), d));
+    } else {
+      data.put("challenge", null);
+      data.put("resume", null);
+      data.put("mathSummary", null);
+      data.put("englishSummary", null);
+    }
     return data;
   }
 
@@ -92,15 +106,19 @@ public class CheckInService {
   public Map<String, Object> dayDetail(AuthPrincipal principal, LocalDate date) {
     AuthService.requireDadOrDevice(principal);
     Map<String, Object> plan = planView(principal.childId(), date);
-    Map<String, Object> data = new LinkedHashMap<>();
+    Map<String, Object> data = new ApiDataMap();
     data.put("businessDate", date.toString());
     data.put("checkIn", view(principal.childId(), date));
     data.put("mandatory", plan.get("mandatory"));
     data.put("optional", plan.get("optional"));
-    data.put("activities", jdbc.queryForList(
-        "SELECT id, activity_type_id, value, unit, completed_at, is_breakthrough, version FROM activity_record WHERE child_id = ? AND business_date = ? AND deleted_at IS NULL ORDER BY completed_at, server_seq",
-        principal.childId(), java.sql.Date.valueOf(date)));
-    data.put("challenge", challengeService.homeSummary(principal.childId(), date));
+    data.put("activities", visibleActivities(principal.childId(), date));
+    if (learningScope.enabled()) {
+      data.put("challenge", challengeService.homeSummary(principal.childId(), date));
+    } else {
+      data.put("challenge", null);
+      data.put("mathSummary", null);
+      data.put("englishSummary", null);
+    }
     data.put("dadNote", principal.isDevice()
         ? dadNoteService.deviceVisibleNote(principal, date)
         : dadNoteService.dadVisibleNote(principal, date));
@@ -145,23 +163,18 @@ public class CheckInService {
     String planId = null;
     if (!plans.isEmpty()) {
       planId = (String) plans.getFirst().get("id");
-      planned.addAll(jdbc.query(
-          "SELECT id FROM weekly_plan_item WHERE child_id = ? AND business_date = ? AND requirement_type = 'MANDATORY' AND status <> 'removed'",
-          (rs, i) -> rs.getString(1), childId, java.sql.Date.valueOf(date)));
+      planned.addAll(visibleMandatoryIds(childId, date));
       List<Map<String, Object>> assignment = jdbc.queryForList(
           "SELECT * FROM daily_optional_assignment WHERE child_id = ? AND business_date = ?",
           childId, java.sql.Date.valueOf(date));
       if (!assignment.isEmpty()) {
-        planned.addAll(jsons.stringList(String.valueOf(assignment.getFirst().get("assigned_item_ids"))));
+        planned.addAll(filterVisibleItemIds(jsons.stringList(String.valueOf(assignment.getFirst().get("assigned_item_ids")))));
       }
     }
     List<String> completed = new ArrayList<>();
     for (String itemId : planned) {
       if (itemCompleted(childId, itemId, date)) {
         completed.add(itemId);
-        jdbc.update("UPDATE weekly_plan_item SET status = 'completed', completed_at = COALESCE(completed_at, now()), updated_at = now() WHERE id = ? AND status <> 'removed'", itemId);
-      } else {
-        jdbc.update("UPDATE weekly_plan_item SET status = CASE WHEN requirement_type = 'OPTIONAL_POOL' THEN 'pending' ELSE 'pending' END, completed_at = NULL, updated_at = now() WHERE id = ? AND status = 'completed'", itemId);
       }
     }
     List<String> explained = jdbc.query(
@@ -193,6 +206,16 @@ public class CheckInService {
     List<Map<String, Object>> existing = jdbc.queryForList(
         "SELECT * FROM daily_check_in WHERE child_id = ? AND business_date = ?",
         childId, java.sql.Date.valueOf(date));
+    if (!existing.isEmpty() && sameCheckIn(existing.getFirst(), planId, planned, completed, explained, status, streak)) {
+      return view(childId, date);
+    }
+    for (String itemId : planned) {
+      if (completed.contains(itemId)) {
+        jdbc.update("UPDATE weekly_plan_item SET status = 'completed', completed_at = COALESCE(completed_at, now()), updated_at = now() WHERE id = ? AND status <> 'removed'", itemId);
+      } else {
+        jdbc.update("UPDATE weekly_plan_item SET status = CASE WHEN requirement_type = 'OPTIONAL_POOL' THEN 'pending' ELSE 'pending' END, completed_at = NULL, updated_at = now() WHERE id = ? AND status = 'completed'", itemId);
+      }
+    }
     if (existing.isEmpty()) {
       jdbc.update(
           """
@@ -262,13 +285,13 @@ public class CheckInService {
       return computedAssignmentView(childId, date);
     }
     Map<String, Object> row = rows.getFirst();
-    List<String> assigned = jsons.stringList(String.valueOf(row.get("assigned_item_ids")));
+    List<String> assigned = filterVisibleItemIds(jsons.stringList(String.valueOf(row.get("assigned_item_ids"))));
     List<String> started = jsons.stringList(String.valueOf(row.get("started_item_ids")));
     List<Map<String, Object>> items = new ArrayList<>();
     for (String id : assigned) {
       List<Map<String, Object>> found = jdbc.queryForList(
-          "SELECT i.*, t.name, t.id AS type_id FROM weekly_plan_item i JOIN activity_type t ON t.id = i.activity_type_id WHERE i.id = ?", id);
-      if (found.isEmpty()) {
+          "SELECT i.*, t.name, t.id AS type_id, t.code, t.category, t.metric_type, t.is_active FROM weekly_plan_item i JOIN activity_type t ON t.id = i.activity_type_id WHERE i.id = ?", id);
+      if (found.isEmpty() || learningScope.isHiddenType(found.getFirst())) {
         continue;
       }
       Map<String, Object> item = found.getFirst();
@@ -331,7 +354,10 @@ public class CheckInService {
     List<String> pool = jdbc.query(
         """
         SELECT i.id FROM weekly_plan_item i
+        JOIN activity_type t ON t.id = i.activity_type_id
         WHERE i.child_id = ? AND i.business_date = ? AND i.requirement_type = 'OPTIONAL_POOL' AND i.status <> 'removed'
+          AND t.is_active = true AND """ + " " + learningScope.visibleTypeSql("t") + """
+
         """,
         (rs, i) -> rs.getString(1), principal.childId(), java.sql.Date.valueOf(date));
     List<String> candidates = pool.stream().filter(p -> !assigned.contains(p)).toList();
@@ -375,6 +401,9 @@ public class CheckInService {
     String typeId = (String) item.get("activity_type_id");
     Map<String, Object> type = jdbc.queryForMap("SELECT * FROM activity_type WHERE id = ?", typeId);
     String metric = (String) type.get("metric_type");
+    if (learningScope.disabled() && learningScope.isLearningType(type)) {
+      return false;
+    }
     if ("learning".equals(metric)) {
       String code = String.valueOf(type.get("code"));
       if ("math".equals(code)) {
@@ -440,7 +469,8 @@ public class CheckInService {
     List<Map<String, Object>> items = jdbc.query(
         """
         SELECT i.*, t.code, t.name FROM weekly_plan_item i JOIN activity_type t ON t.id = i.activity_type_id
-        WHERE i.child_id = ? AND i.business_date = ? AND i.status <> 'removed' ORDER BY i.display_order
+        WHERE i.child_id = ? AND i.business_date = ? AND """ + " " + learningScope.visiblePlanItemSql("i", "t") + """
+         ORDER BY i.display_order
         """,
         (rs, i) -> {
           Map<String, Object> m = new LinkedHashMap<>();
@@ -467,28 +497,7 @@ public class CheckInService {
   }
 
   private Map<String, Object> greetingFor(String familyId, LocalDate date) {
-    List<Map<String, Object>> cached = jdbc.queryForList(
-        "SELECT * FROM daily_greeting WHERE family_id = ? AND greeting_date = ?",
-        familyId, java.sql.Date.valueOf(date));
-    Map<String, Object> src;
-    String source;
-    if (!cached.isEmpty()) {
-      src = cached.getFirst();
-      source = String.valueOf(src.get("source"));
-    } else {
-      Integer count = jdbc.queryForObject("SELECT COUNT(*) FROM greeting_fallback_bank", Integer.class);
-      int seq = (int) (Math.floorMod(date.toEpochDay(), count == null || count == 0 ? 1 : count) + 1);
-      src = jdbc.queryForMap("SELECT * FROM greeting_fallback_bank WHERE seq = ?", seq);
-      source = "FALLBACK_BANK";
-    }
-    Map<String, Object> view = new LinkedHashMap<>();
-    view.put("date", date.toString());
-    view.put("greetingText", src.get("greeting_text"));
-    view.put("quoteText", src.get("quote_text"));
-    view.put("quoteAuthor", src.get("quote_author"));
-    view.put("funnyTwist", src.get("funny_twist"));
-    view.put("source", source);
-    return view;
+    return greetingService.greetingFor(familyId, date);
   }
 
   private List<Map<String, Object>> reasons(String childId, LocalDate date) {
@@ -497,7 +506,7 @@ public class CheckInService {
         (rs, i) -> {
           Map<String, Object> item = new LinkedHashMap<>();
           item.put("id", rs.getString("id"));
-          item.put("targetItemIds", jsons.stringList(rs.getString("target_item_ids")));
+          item.put("targetItemIds", filterVisibleItemIds(jsons.stringList(rs.getString("target_item_ids"))));
           item.put("status", rs.getString("status"));
           item.put("version", rs.getInt("version"));
           return item;
@@ -525,10 +534,8 @@ public class CheckInService {
         childId, java.sql.Date.valueOf(date), java.sql.Date.valueOf(date));
     List<String> planned = new ArrayList<>();
     if (!plans.isEmpty()) {
-      planned.addAll(jdbc.query(
-          "SELECT id FROM weekly_plan_item WHERE child_id = ? AND business_date = ? AND requirement_type = 'MANDATORY' AND status <> 'removed'",
-          (rs, i) -> rs.getString(1), childId, java.sql.Date.valueOf(date)));
-      planned.addAll(resolvedAssignedIds(childId, date));
+      planned.addAll(visibleMandatoryIds(childId, date));
+      planned.addAll(filterVisibleItemIds(resolvedAssignedIds(childId, date)));
     }
     List<String> completed = new ArrayList<>();
     for (String itemId : planned) {
@@ -588,6 +595,8 @@ public class CheckInService {
         JOIN activity_type t ON t.id = i.activity_type_id
         WHERE i.child_id = ? AND i.business_date = ? AND i.requirement_type = 'OPTIONAL_POOL'
           AND i.status <> 'removed' AND t.is_active = true
+          AND """ + " " + learningScope.visibleTypeSql("t") + """
+
         """,
         (rs, i) -> rs.getString(1), childId, java.sql.Date.valueOf(date));
     if (pool.isEmpty()) {
@@ -696,6 +705,64 @@ public class CheckInService {
       }
     }
     return null;
+  }
+
+  private List<String> visibleMandatoryIds(String childId, LocalDate date) {
+    return jdbc.query(
+        """
+        SELECT i.id FROM weekly_plan_item i
+        JOIN activity_type t ON t.id = i.activity_type_id
+        WHERE i.child_id = ? AND i.business_date = ? AND i.requirement_type = 'MANDATORY' AND """
+            + " " + learningScope.visiblePlanItemSql("i", "t"),
+        (rs, i) -> rs.getString(1), childId, java.sql.Date.valueOf(date));
+  }
+
+  private List<String> filterVisibleItemIds(List<String> itemIds) {
+    if (itemIds == null || itemIds.isEmpty() || learningScope.enabled()) {
+      return itemIds == null ? List.of() : itemIds;
+    }
+    List<String> visible = new ArrayList<>();
+    for (String itemId : itemIds) {
+      List<Map<String, Object>> found = jdbc.queryForList(
+          """
+          SELECT t.* FROM weekly_plan_item i
+          JOIN activity_type t ON t.id = i.activity_type_id
+          WHERE i.id = ? AND i.status <> 'removed'
+          """,
+          itemId);
+      if (!found.isEmpty() && !learningScope.isHiddenType(found.getFirst()) && !learningScope.isInactive(found.getFirst())) {
+        visible.add(itemId);
+      }
+    }
+    return visible;
+  }
+
+  private List<Map<String, Object>> visibleActivities(String childId, LocalDate date) {
+    if (learningScope.enabled()) {
+      return jdbc.queryForList(
+          "SELECT id, activity_type_id, value, unit, completed_at, is_breakthrough, version FROM activity_record WHERE child_id = ? AND business_date = ? AND deleted_at IS NULL ORDER BY completed_at, server_seq",
+          childId, java.sql.Date.valueOf(date));
+    }
+    return jdbc.queryForList(
+        """
+        SELECT r.id, r.activity_type_id, r.value, r.unit, r.completed_at, r.is_breakthrough, r.version
+        FROM activity_record r
+        JOIN activity_type t ON t.id = r.activity_type_id
+        WHERE r.child_id = ? AND r.business_date = ? AND r.deleted_at IS NULL
+          AND t.category <> 'learning' AND t.code NOT IN ('math','english')
+        ORDER BY r.completed_at, r.server_seq
+        """,
+        childId, java.sql.Date.valueOf(date));
+  }
+
+  private boolean sameCheckIn(Map<String, Object> row, String planId, List<String> planned, List<String> completed,
+                              List<String> explained, String status, int streak) {
+    return status.equals(String.valueOf(row.get("status")))
+        && planned.size() == ((Number) row.get("planned_count")).intValue()
+        && completed.size() == ((Number) row.get("completed_count")).intValue()
+        && streak == ((Number) row.get("streak_days")).intValue()
+        && jsons.stringList(String.valueOf(row.get("planned_item_ids"))).equals(planned)
+        && jsons.stringList(String.valueOf(row.get("completed_item_ids"))).equals(completed);
   }
 
   private void checkVersion(Map<String, Object> row, Map<String, Object> body) {

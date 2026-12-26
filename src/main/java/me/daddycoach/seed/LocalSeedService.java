@@ -10,6 +10,7 @@ import me.daddycoach.common.Hashes;
 import me.daddycoach.common.Times;
 import me.daddycoach.common.Ulids;
 import me.daddycoach.config.DaddyCoachProperties;
+import me.daddycoach.learning.LearningScope;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
@@ -22,12 +23,15 @@ public class LocalSeedService {
   private final Clock clock;
   private final AuthService authService;
   private final DaddyCoachProperties props;
+  private final LearningScope learningScope;
 
-  public LocalSeedService(JdbcTemplate jdbc, Clock clock, AuthService authService, DaddyCoachProperties props) {
+  public LocalSeedService(JdbcTemplate jdbc, Clock clock, AuthService authService, DaddyCoachProperties props,
+                          LearningScope learningScope) {
     this.jdbc = jdbc;
     this.clock = clock;
     this.authService = authService;
     this.props = props;
+    this.learningScope = learningScope;
   }
 
   @Transactional
@@ -69,14 +73,16 @@ public class LocalSeedService {
     } else {
       planId = String.valueOf(plans.getFirst().get("id"));
     }
-    String mathType = jdbc.queryForObject(
-        "SELECT id FROM activity_type WHERE family_id = ? AND code = 'math'", String.class, familyId);
-    String englishType = jdbc.queryForObject(
-        "SELECT id FROM activity_type WHERE family_id = ? AND code = 'english'", String.class, familyId);
     String ropeType = jdbc.queryForObject(
         "SELECT id FROM activity_type WHERE family_id = ? AND code = 'rope'", String.class, familyId);
-    insertPlanItem(planId, childId, today, mathType, "MANDATORY");
-    insertPlanItem(planId, childId, today, englishType, "MANDATORY");
+    if (learningScope.enabled()) {
+      String mathType = jdbc.queryForObject(
+          "SELECT id FROM activity_type WHERE family_id = ? AND code = 'math'", String.class, familyId);
+      String englishType = jdbc.queryForObject(
+          "SELECT id FROM activity_type WHERE family_id = ? AND code = 'english'", String.class, familyId);
+      insertPlanItem(planId, childId, today, mathType, "MANDATORY");
+      insertPlanItem(planId, childId, today, englishType, "MANDATORY");
+    }
     insertPlanItem(planId, childId, today, ropeType, "OPTIONAL_POOL");
 
     Integer activities = jdbc.queryForObject(
@@ -100,16 +106,18 @@ public class LocalSeedService {
         """,
         Ulids.next(), childId, java.sql.Date.valueOf(today));
 
-    String mistakeId = Ulids.next();
-    Integer mistakes = jdbc.queryForObject("SELECT COUNT(*) FROM mistake_entry WHERE child_id = ?", Integer.class, childId);
-    if (mistakes == null || mistakes == 0) {
-      jdbc.update(
-          """
-          INSERT INTO mistake_entry (id, child_id, source_question_id, source_kind, summary, tags, difficulty_point, mastery, archived_date)
-          VALUES (?,?,?,?,?,?::jsonb,?, 'review', ?)
-          """,
-          mistakeId, childId, Ulids.next(), "math_session", "彩笔平均分给小组",
-          "[\"乘除混合\",\"平均分\"]", "先求总量再平均分", java.sql.Date.valueOf(yesterday));
+    if (learningScope.enabled()) {
+      String mistakeId = Ulids.next();
+      Integer mistakes = jdbc.queryForObject("SELECT COUNT(*) FROM mistake_entry WHERE child_id = ?", Integer.class, childId);
+      if (mistakes == null || mistakes == 0) {
+        jdbc.update(
+            """
+            INSERT INTO mistake_entry (id, child_id, source_question_id, source_kind, summary, tags, difficulty_point, mastery, archived_date)
+            VALUES (?,?,?,?,?,?::jsonb,?, 'review', ?)
+            """,
+            mistakeId, childId, Ulids.next(), "math_session", "彩笔平均分给小组",
+            "[\"乘除混合\",\"平均分\"]", "先求总量再平均分", java.sql.Date.valueOf(yesterday));
+      }
     }
 
     Map<String, Object> data = new LinkedHashMap<>();

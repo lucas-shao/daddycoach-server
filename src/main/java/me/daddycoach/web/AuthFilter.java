@@ -12,6 +12,7 @@ import me.daddycoach.common.ApiResponse;
 import me.daddycoach.common.RequestIds;
 import me.daddycoach.security.AuthContext;
 import me.daddycoach.security.AuthPrincipal;
+import me.daddycoach.config.DaddyCoachProperties;
 import me.daddycoach.security.RateLimiter;
 import org.springframework.core.Ordered;
 import org.springframework.core.annotation.Order;
@@ -25,11 +26,13 @@ public class AuthFilter extends OncePerRequestFilter {
   private final AuthService authService;
   private final RateLimiter rateLimiter;
   private final ObjectMapper mapper;
+  private final DaddyCoachProperties props;
 
-  public AuthFilter(AuthService authService, RateLimiter rateLimiter, ObjectMapper mapper) {
+  public AuthFilter(AuthService authService, RateLimiter rateLimiter, ObjectMapper mapper, DaddyCoachProperties props) {
     this.authService = authService;
     this.rateLimiter = rateLimiter;
     this.mapper = mapper;
+    this.props = props;
   }
 
   @Override
@@ -78,6 +81,9 @@ public class AuthFilter extends OncePerRequestFilter {
       return true;
     }
     if ("POST".equals(method) && "/api/v1/local/seed".equals(path)) {
+      return true;
+    }
+    if ("POST".equals(method) && "/api/v1/local/recompute-check-in".equals(path) && props.maintenanceEnabled()) {
       return true;
     }
     if ("GET".equals(method) && "/api/v1/auth/csrf".equals(path)) {

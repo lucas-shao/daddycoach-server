@@ -40,6 +40,10 @@ public class ApiException extends RuntimeException {
     return new ApiException(HttpStatus.NOT_FOUND, "NOT_FOUND", "记录不存在或已删除，请刷新列表");
   }
 
+  public static ApiException featureDisabled() {
+    return new ApiException(HttpStatus.NOT_FOUND, "FEATURE_DISABLED", "该功能暂未开放");
+  }
+
   public static ApiException unauthenticated() {
     return new ApiException(HttpStatus.UNAUTHORIZED, "UNAUTHENTICATED", "请重新登录");
   }

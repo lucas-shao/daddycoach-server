@@ -91,6 +91,7 @@
 | 403 | `PARENT_VERIFICATION_REQUIRED` | 需先完成家长验证 |
 | 403 | `MEDIA_NOT_ACCESSIBLE` | 媒体用途、角色、目标日、撤回或过期不允许 |
 | 404 | `NOT_FOUND` | 记录不存在或已删除，刷新列表 |
+| 404 | `FEATURE_DISABLED` | 学习功能默认关闭，旧数学/英文/识题/挑战/学习详情接口不可用 |
 | 409 | `VERSION_CONFLICT` | 版本冲突，`data.currentVersion` 返回当前版本，`data.serverBusinessDate` 返回服务端业务日，`data.current` 返回当前资源快照（留言冲突时供并列核对） |
 | 409 | `IDEMPOTENCY_CONFLICT` | 同一幂等键携带不同业务内容 |
 | 409 | `STATE_CONFLICT` | 学习阶段、换取次数、锁定状态等业务冲突 |
@@ -1401,9 +1402,9 @@ AI 不可用时 `status: "failed"`，`ai: { "status": "degraded", "reason": "AI_
   "pbEvents": [],
   "optionalAssignmentSummary": { "assigned": ["跳绳"], "swapped": true, "completed": 1 },
   "incompleteReasons": [ { "id": "01J...", "items": ["跳绳"], "createdAt": "2026-12-23T18:40:00+08:00", "transcript": "今天下课晚了，可能来不及跳绳。", "reasonTag": null, "hasVoice": true, "durationSec": 5, "completedLater": true, "contentDeleted": false } ],
-  "challengeSummary": { "total": 1, "completed": 1, "firstCorrect": 1, "mastered": 1 },
-  "mathSummary": { "sessions": 1, "firstIndependentCorrectRate": null, "items": [ { "sessionId": "01J..." } ] },
-  "englishSummary": { "distinctSentences": 3, "rereads": 2, "focusWords": ["usually", "eight"], "items": [ { "sessionId": "01J..." } ] },
+  "challengeSummary": null,
+  "mathSummary": null,
+  "englishSummary": null,
   "summary": "...",
   "attentionItems": [ { "text": "...", "factRefs": [1] } ],
   "dadNote": null,
@@ -1419,6 +1420,7 @@ AI 不可用时 `status: "failed"`，`ai: { "status": "degraded", "reason": "AI_
 - `aiService.status`：`ok` / `login_required`（「AI 服务需要重新登录」）/ `quota_reached`（「AI 订阅已达限额，请稍后再试」）/ `unavailable`。
 - 摘要生成失败时 `summary` 为 `null`，事实统计照常返回。
 - 分母为 0 的比率返回 `null`，客户端显示「暂无练习结果」。
+- 默认 `daddycoach.features.learning.enabled=false` 时，`mathSummary`、`englishSummary`、`challengeSummary` 为 nullable / deprecated，关闭态显式返回 `null`。`GET /reports/{date}/math/**` 与 `GET /reports/{date}/english/**` 返回 `404 FEATURE_DISABLED`。
 
 #### GET `/reports/{date}/math/{id}` — F
 数学辅导详情（原题、卡点、提示次数、已解锁解法）。

@@ -41,6 +41,24 @@ class ReportSummariesTest {
   }
 
   @Test
+  void hiddenLearningFactsOmitMathAndEnglishCopy() {
+    Map<String, Object> facts = new java.util.LinkedHashMap<>();
+    facts.put("checkInSummary", Map.of("status", "rest", "plannedCount", 0, "completedCount", 0));
+    facts.put("mathSummary", null);
+    facts.put("englishSummary", null);
+    facts.put("challengeSummary", null);
+    facts.put("activitySummary", List.of());
+    Map<String, Object> grounded = ReportSummaries.ground(
+        facts,
+        "今天按计划完成了练习，数学练习了1次，英语练习了2句。",
+        List.of(Map.of("text", "可以再看看今天的数学练习。", "factRefs", List.of(1))));
+    String blob = grounded.get("summary") + " " + grounded.get("attentionItems");
+    assertFalse(blob.contains("数学"));
+    assertFalse(blob.contains("英语"));
+    assertTrue(String.valueOf(grounded.get("summary")).contains("休息日"));
+  }
+
+  @Test
   void activeDayWithMathKeepsGroundedMathFacts() {
     Map<String, Object> facts = Map.of(
         "checkInSummary", Map.of("status", "partial", "plannedCount", 2, "completedCount", 1),
