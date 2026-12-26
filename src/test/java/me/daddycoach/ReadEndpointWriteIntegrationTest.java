@@ -1,13 +1,17 @@
 package me.daddycoach;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import jakarta.servlet.http.Cookie;
 import java.sql.Timestamp;
@@ -164,6 +168,122 @@ class ReadEndpointWriteIntegrationTest {
     assertEquals(1, rows);
   }
 
+  @Test
+  void computedOptionalAssignmentExposesStableIdWithoutPersisting() throws Exception {
+    Session dad = login();
+    Device device = seedDevice();
+    LocalDate today = LocalDate.now(SHANGHAI);
+    insertPlanWithoutAssignment(today, true);
+
+    MvcResult home = mvc.perform(get("/api/v1/home").header("Authorization", "Bearer " + device.token))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.data.optionalAssignment.id").isString())
+        .andExpect(jsonPath("$.data.optionalAssignment.version").value(1))
+        .andReturn();
+    JsonNode homeAssignment = mapper.readTree(home.getResponse().getContentAsString())
+        .path("data").path("optionalAssignment");
+    String computedId = homeAssignment.path("id").asText();
+    assertFalse(computedId.isBlank());
+    assertTrue(computedId.length() <= 26);
+    String shownItem = homeAssignment.path("assignedItemIds").get(0).asText();
+
+    MvcResult assignment = mvc.perform(get("/api/v1/daily-optional-assignments")
+            .header("Authorization", "Bearer " + device.token))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.data.id").value(computedId))
+        .andExpect(jsonPath("$.data.version").value(1))
+        .andExpect(jsonPath("$.data.assignedItemIds[0]").value(shownItem))
+        .andReturn();
+    assertEquals(computedId, mapper.readTree(assignment.getResponse().getContentAsString()).path("data").path("id").asText());
+    assertEquals(0, count("daily_optional_assignment"));
+    assertEquals(0, count("daily_check_in"));
+  }
+
+  @Test
+  void swapWithComputedAssignmentIdMaterializesOnWrite() throws Exception {
+    Session dad = login();
+    Device device = seedDevice();
+    LocalDate today = LocalDate.now(SHANGHAI);
+    insertPlanWithoutAssignment(today, true);
+
+    MvcResult before = mvc.perform(get("/api/v1/daily-optional-assignments")
+            .header("Authorization", "Bearer " + device.token))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.data.id").isString())
+        .andExpect(jsonPath("$.data.version").value(1))
+        .andReturn();
+    JsonNode beforeData = mapper.readTree(before.getResponse().getContentAsString()).path("data");
+    String computedId = beforeData.path("id").asText();
+    String shownItem = beforeData.path("assignedItemIds").get(0).asText();
+    assertEquals(0, count("daily_optional_assignment"));
+
+    MvcResult swapped = mvc.perform(post("/api/v1/daily-optional-assignments/" + computedId + "/swap")
+            .header("Authorization", "Bearer " + device.token)
+            .header("Idempotency-Key", UUID.randomUUID().toString())
+            .contentType(MediaType.APPLICATION_JSON)
+            .content("{\"version\":1,\"planItemId\":\"" + shownItem + "\"}"))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.data.id").isString())
+        .andExpect(jsonPath("$.data.swapUsed").value(true))
+        .andReturn();
+    JsonNode swappedData = mapper.readTree(swapped.getResponse().getContentAsString()).path("data");
+    String persistedId = swappedData.path("id").asText();
+    String swappedItem = swappedData.path("assignedItemIds").get(0).asText();
+    assertFalse(persistedId.isBlank());
+    assertNotEquals(shownItem, swappedItem);
+    assertEquals(1, jdbc.queryForObject(
+        "SELECT COUNT(*) FROM daily_optional_assignment WHERE business_date = ?",
+        Integer.class, java.sql.Date.valueOf(today)));
+
+    mvc.perform(get("/api/v1/daily-optional-assignments").header("Authorization", "Bearer " + device.token))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.data.id").value(persistedId))
+        .andExpect(jsonPath("$.data.assignedItemIds[0]").value(swappedItem));
+    mvc.perform(get("/api/v1/home").header("Authorization", "Bearer " + device.token))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.data.optionalAssignment.id").value(persistedId));
+  }
+
+  @Test
+  void homePlanStatusFollowsCurrentCompletionWithoutWriting() throws Exception {
+    Session dad = login();
+    Device device = seedDevice();
+    LocalDate today = LocalDate.now(SHANGHAI);
+    String pianoItemId = insertPlanWithoutAssignment(today, false);
+    String childId = jdbc.queryForObject("SELECT id FROM child_profile", String.class);
+    String pianoId = jdbc.queryForObject("SELECT id FROM activity_type WHERE code = 'piano'", String.class);
+    String recordId = Ulids.next();
+    jdbc.update(
+        """
+        INSERT INTO activity_record (id, child_id, activity_type_id, business_date, completed_at, value, unit, source)
+        VALUES (?,?,?,?, now(), 25, '分钟', 'plan')
+        """,
+        recordId, childId, pianoId, java.sql.Date.valueOf(today));
+    jdbc.update("UPDATE weekly_plan_item SET status = 'completed', completed_at = now() WHERE id = ?", pianoItemId);
+
+    mvc.perform(get("/api/v1/home").header("Authorization", "Bearer " + device.token))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.data.plan.mandatory[0].status").value("completed"));
+
+    jdbc.update("UPDATE activity_record SET deleted_at = now() WHERE id = ?", recordId);
+    Timestamp itemUpdated = jdbc.queryForObject(
+        "SELECT updated_at FROM weekly_plan_item WHERE id = ?", Timestamp.class, pianoItemId);
+
+    mvc.perform(get("/api/v1/home").header("Authorization", "Bearer " + device.token))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.data.plan.mandatory[0].status").value("pending"))
+        .andExpect(jsonPath("$.data.checkIn.status").value("pending"));
+    mvc.perform(get("/api/v1/check-ins/" + today).header("Authorization", "Bearer " + device.token))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.data.mandatory[0].status").value("pending"));
+
+    assertEquals("completed", jdbc.queryForObject(
+        "SELECT status FROM weekly_plan_item WHERE id = ?", String.class, pianoItemId));
+    assertEquals(itemUpdated, jdbc.queryForObject(
+        "SELECT updated_at FROM weekly_plan_item WHERE id = ?", Timestamp.class, pianoItemId));
+    assertEquals(0, count("daily_check_in"));
+  }
+
   private void savePlanCovering(Device device, LocalDate today, LocalDate extraDay) throws Exception {
     String pianoId = jdbc.queryForObject("SELECT id FROM activity_type WHERE code = 'piano'", String.class);
     String ropeId = jdbc.queryForObject("SELECT id FROM activity_type WHERE code = 'rope'", String.class);
@@ -201,6 +321,44 @@ class ReadEndpointWriteIntegrationTest {
             .contentType(MediaType.APPLICATION_JSON)
             .content(body))
         .andExpect(status().isOk());
+  }
+
+  private String insertPlanWithoutAssignment(LocalDate today, boolean withOptionalPool) {
+    String childId = jdbc.queryForObject("SELECT id FROM child_profile", String.class);
+    String familyId = jdbc.queryForObject("SELECT family_id FROM child_profile", String.class);
+    LocalDate weekStart = today.with(java.time.DayOfWeek.MONDAY);
+    String planId = Ulids.next();
+    jdbc.update(
+        """
+        INSERT INTO weekly_plan (id, family_id, child_id, week_start, week_end, status)
+        VALUES (?,?,?,?,?,'saved')
+        """,
+        planId, familyId, childId, java.sql.Date.valueOf(weekStart), java.sql.Date.valueOf(weekStart.plusDays(6)));
+    String pianoId = jdbc.queryForObject("SELECT id FROM activity_type WHERE code = 'piano'", String.class);
+    String pianoItemId = Ulids.next();
+    jdbc.update(
+        """
+        INSERT INTO weekly_plan_item (id, weekly_plan_id, child_id, business_date, activity_type_id, requirement_type, status)
+        VALUES (?,?,?,?,?,'MANDATORY','pending')
+        """,
+        pianoItemId, planId, childId, java.sql.Date.valueOf(today), pianoId);
+    if (withOptionalPool) {
+      String ropeId = jdbc.queryForObject("SELECT id FROM activity_type WHERE code = 'rope'", String.class);
+      String danceId = jdbc.queryForObject("SELECT id FROM activity_type WHERE code = 'dance'", String.class);
+      jdbc.update(
+          """
+          INSERT INTO weekly_plan_item (id, weekly_plan_id, child_id, business_date, activity_type_id, requirement_type, status)
+          VALUES (?,?,?,?,?,'OPTIONAL_POOL','candidate')
+          """,
+          Ulids.next(), planId, childId, java.sql.Date.valueOf(today), ropeId);
+      jdbc.update(
+          """
+          INSERT INTO weekly_plan_item (id, weekly_plan_id, child_id, business_date, activity_type_id, requirement_type, status)
+          VALUES (?,?,?,?,?,'OPTIONAL_POOL','candidate')
+          """,
+          Ulids.next(), planId, childId, java.sql.Date.valueOf(today), danceId);
+    }
+    return pianoItemId;
   }
 
   private int count(String table) {

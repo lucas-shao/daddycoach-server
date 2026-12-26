@@ -11,6 +11,7 @@ import java.util.Random;
 import me.daddycoach.auth.AuthService;
 import me.daddycoach.challenge.ChallengeService;
 import me.daddycoach.common.ApiException;
+import me.daddycoach.common.Hashes;
 import me.daddycoach.common.Jsons;
 import me.daddycoach.common.Times;
 import me.daddycoach.common.Ulids;
@@ -120,17 +121,8 @@ public class CheckInService {
     if (plans.isEmpty()) {
       return;
     }
-    List<String> pool = jdbc.query(
-        """
-        SELECT i.id FROM weekly_plan_item i
-        JOIN activity_type t ON t.id = i.activity_type_id
-        WHERE i.child_id = ? AND i.business_date = ? AND i.requirement_type = 'OPTIONAL_POOL'
-          AND i.status <> 'removed' AND t.is_active = true
-        """,
-        (rs, i) -> rs.getString(1), childId, java.sql.Date.valueOf(date));
-    List<String> assigned = new ArrayList<>();
-    if (!pool.isEmpty()) {
-      assigned.add(pool.get(new Random(date.toEpochDay() + childId.hashCode()).nextInt(pool.size())));
+    List<String> assigned = pickAssignedIds(childId, date);
+    if (!assigned.isEmpty()) {
       jdbc.update(
           "UPDATE weekly_plan_item SET status = 'pending', updated_at = now() WHERE id = ?",
           assigned.getFirst());
@@ -310,13 +302,14 @@ public class CheckInService {
     AuthService.requireDevice(principal);
     Map<String, Object> row = assignment(principal.childId(), id);
     checkVersion(row, body);
+    String persistedId = String.valueOf(row.get("id"));
     String itemId = String.valueOf(body.get("planItemId"));
     List<String> started = new ArrayList<>(jsons.stringList(String.valueOf(row.get("started_item_ids"))));
     if (!started.contains(itemId)) {
       started.add(itemId);
     }
     jdbc.update("UPDATE daily_optional_assignment SET started_item_ids = ?::jsonb, version = version + 1 WHERE id = ?",
-        jsons.write(started), id);
+        jsons.write(started), persistedId);
     return assignmentView(principal.childId(), ((java.sql.Date) row.get("business_date")).toLocalDate());
   }
 
@@ -358,7 +351,7 @@ public class CheckInService {
     history.add(Map.of("fromItemId", itemId, "toItemId", next, "at", Times.format(clock.instant())));
     jdbc.update(
         "UPDATE daily_optional_assignment SET assigned_item_ids=?::jsonb, swap_used=true, replacement_history=?::jsonb, version=version+1 WHERE id=?",
-        jsons.write(assigned), jsons.write(history), id);
+        jsons.write(assigned), jsons.write(history), row.get("id"));
     recompute(principal.childId(), date);
     result.putAll(assignmentView(principal.childId(), date));
     result.put("checkIn", view(principal.childId(), date));
@@ -456,7 +449,7 @@ public class CheckInService {
           m.put("code", rs.getString("code"));
           m.put("name", rs.getString("name"));
           String itemId = rs.getString("id");
-          m.put("status", itemCompleted(childId, itemId, date) ? "completed" : rs.getString("status"));
+          m.put("status", displayItemStatus(childId, itemId, date, rs.getString("status")));
           m.put("requirementType", rs.getString("requirement_type"));
           m.put("explained", false);
           m.put("completedLater", false);
@@ -629,7 +622,7 @@ public class CheckInService {
       items.add(view);
     }
     Map<String, Object> data = new LinkedHashMap<>();
-    data.put("id", null);
+    data.put("id", computedAssignmentId(childId, date));
     data.put("businessDate", date.toString());
     data.put("assignedItemIds", assigned);
     data.put("assignedItems", items);
@@ -638,9 +631,23 @@ public class CheckInService {
     data.put("swapUsed", false);
     data.put("canSwap", true);
     data.put("locked", false);
-    data.put("version", 0);
+    data.put("version", 1);
     data.put("replacementHistory", List.of());
     return data;
+  }
+
+  static String computedAssignmentId(String childId, LocalDate date) {
+    return Hashes.sha256Hex(childId + "|" + date).substring(0, 26);
+  }
+
+  private String displayItemStatus(String childId, String itemId, LocalDate date, String storedStatus) {
+    if (itemCompleted(childId, itemId, date)) {
+      return "completed";
+    }
+    if ("completed".equals(storedStatus)) {
+      return "pending";
+    }
+    return storedStatus;
   }
 
   private record DaySnapshot(List<String> planned, List<String> completed, List<String> explained, String status, int streak) {}
@@ -648,10 +655,47 @@ public class CheckInService {
   private Map<String, Object> assignment(String childId, String id) {
     List<Map<String, Object>> rows = jdbc.queryForList(
         "SELECT * FROM daily_optional_assignment WHERE id = ? AND child_id = ?", id, childId);
-    if (rows.isEmpty()) {
+    if (!rows.isEmpty()) {
+      return rows.getFirst();
+    }
+    LocalDate computedDate = dateForComputedAssignmentId(childId, id);
+    if (computedDate == null) {
       throw ApiException.notFound();
     }
-    return rows.getFirst();
+    List<Map<String, Object>> existing = jdbc.queryForList(
+        "SELECT * FROM daily_optional_assignment WHERE child_id = ? AND business_date = ?",
+        childId, java.sql.Date.valueOf(computedDate));
+    if (!existing.isEmpty()) {
+      return existing.getFirst();
+    }
+    ensureAssignment(childId, computedDate);
+    existing = jdbc.queryForList(
+        "SELECT * FROM daily_optional_assignment WHERE child_id = ? AND business_date = ?",
+        childId, java.sql.Date.valueOf(computedDate));
+    if (existing.isEmpty()) {
+      throw ApiException.notFound();
+    }
+    return existing.getFirst();
+  }
+
+  private LocalDate dateForComputedAssignmentId(String childId, String id) {
+    if (id == null || id.isBlank()) {
+      return null;
+    }
+    List<LocalDate> dates = jdbc.query(
+        """
+        SELECT DISTINCT d FROM (
+          SELECT generate_series(week_start, week_end, interval '1 day')::date AS d
+          FROM weekly_plan WHERE child_id = ?
+        ) days
+        """,
+        (rs, i) -> rs.getDate(1).toLocalDate(), childId);
+    for (LocalDate date : dates) {
+      if (id.equals(computedAssignmentId(childId, date))) {
+        return date;
+      }
+    }
+    return null;
   }
 
   private void checkVersion(Map<String, Object> row, Map<String, Object> body) {
