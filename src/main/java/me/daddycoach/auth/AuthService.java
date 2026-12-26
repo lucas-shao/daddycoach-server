@@ -136,15 +136,23 @@ public class AuthService {
   }
 
   public AuthPrincipal authenticate(HttpServletRequest request) {
+    boolean touchSession = isWriteMethod(request.getMethod());
     String auth = request.getHeader("Authorization");
     if (auth != null && auth.regionMatches(true, 0, "Bearer ", 0, 7)) {
-      return authenticateDevice(auth.substring(7).trim());
+      return authenticateDevice(auth.substring(7).trim(), touchSession);
     }
     String session = readCookie(request, props.getCookieName());
     if (session != null && !session.isBlank()) {
-      return authenticateDad(session, request);
+      return authenticateDad(session, request, touchSession);
     }
     return new AuthPrincipal(AuthPrincipal.Kind.ANONYMOUS, familyIdOrNull(), childIdOrNull(), ANON_PRINCIPAL, null, null);
+  }
+
+  private static boolean isWriteMethod(String method) {
+    return method != null
+        && !"GET".equalsIgnoreCase(method)
+        && !"HEAD".equalsIgnoreCase(method)
+        && !"OPTIONS".equalsIgnoreCase(method);
   }
 
   public void validateDadCsrf(HttpServletRequest request, AuthPrincipal principal) {
@@ -201,7 +209,7 @@ public class AuthService {
     return ids.isEmpty() ? null : ids.getFirst();
   }
 
-  private AuthPrincipal authenticateDevice(String token) {
+  private AuthPrincipal authenticateDevice(String token, boolean touchSession) {
     if (token == null || token.isBlank()) {
       throw new ApiException(org.springframework.http.HttpStatus.UNAUTHORIZED, "DEVICE_TOKEN_INVALID", "设备凭证无效");
     }
@@ -214,13 +222,15 @@ public class AuthService {
     if (row.get("revoked_at") != null) {
       throw ApiException.forbidden("DEVICE_REVOKED", "设备已撤销，请重新绑定");
     }
-    jdbc.update("UPDATE device_binding SET last_seen_at = now() WHERE id = ?", row.get("id"));
+    if (touchSession) {
+      jdbc.update("UPDATE device_binding SET last_seen_at = now() WHERE id = ?", row.get("id"));
+    }
     String familyId = (String) row.get("family_id");
     String childId = jdbc.queryForObject("SELECT id FROM child_profile WHERE family_id = ?", String.class, familyId);
     return new AuthPrincipal(AuthPrincipal.Kind.DEVICE, familyId, childId, (String) row.get("id"), (String) row.get("id"), null);
   }
 
-  private AuthPrincipal authenticateDad(String token, HttpServletRequest request) {
+  private AuthPrincipal authenticateDad(String token, HttpServletRequest request, boolean touchSession) {
     List<Map<String, Object>> rows = jdbc.queryForList(
         "SELECT * FROM dad_session WHERE token_digest = ?", Hashes.sha256Hex(token));
     if (rows.isEmpty()) {
@@ -231,9 +241,11 @@ public class AuthService {
     if (row.get("revoked_at") != null || expires.isBefore(clock.instant())) {
       throw ApiException.unauthenticated();
     }
-    Instant renewed = clock.instant().plus(props.getSessionTtlDays(), ChronoUnit.DAYS);
-    jdbc.update("UPDATE dad_session SET last_seen_at = now(), expires_at = ? WHERE id = ?",
-        java.sql.Timestamp.from(renewed), row.get("id"));
+    if (touchSession) {
+      Instant renewed = clock.instant().plus(props.getSessionTtlDays(), ChronoUnit.DAYS);
+      jdbc.update("UPDATE dad_session SET last_seen_at = now(), expires_at = ? WHERE id = ?",
+          java.sql.Timestamp.from(renewed), row.get("id"));
+    }
     String familyId = (String) row.get("family_id");
     String childId = jdbc.queryForObject("SELECT id FROM child_profile WHERE family_id = ?", String.class, familyId);
     return new AuthPrincipal(AuthPrincipal.Kind.DAD, familyId, childId, (String) row.get("id"), null, (String) row.get("id"));

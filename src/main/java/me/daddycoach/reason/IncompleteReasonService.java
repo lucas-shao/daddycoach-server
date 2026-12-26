@@ -185,16 +185,8 @@ public class IncompleteReasonService {
 
   private List<String> remainingItems(String childId, LocalDate date) {
     checkInService.ensureAssignment(childId, date);
-    Map<String, Object> view = checkInService.view(childId, date);
-    List<Map<String, Object>> rows = jdbc.queryForList(
-        "SELECT planned_item_ids, completed_item_ids FROM daily_check_in WHERE child_id = ? AND business_date = ?",
-        childId, java.sql.Date.valueOf(date));
-    if (rows.isEmpty()) {
-      return List.of();
-    }
-    List<String> planned = jsons.stringList(String.valueOf(rows.getFirst().get("planned_item_ids")));
-    List<String> completed = jsons.stringList(String.valueOf(rows.getFirst().get("completed_item_ids")));
-    return planned.stream().filter(id -> !completed.contains(id)).toList();
+    checkInService.recompute(childId, date);
+    return checkInService.remainingItemIds(childId, date);
   }
 
   private List<String> overlapping(List<String> itemIds) {
