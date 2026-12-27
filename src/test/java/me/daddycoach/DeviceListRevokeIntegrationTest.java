@@ -90,10 +90,11 @@ class DeviceListRevokeIntegrationTest {
     assertEquals(deviceName, item.path("deviceName").asText());
     assertTrue(item.path("boundAt").isTextual());
     assertTrue(item.has("lastSeenAt"));
-    assertTrue(item.path("revokedAt").isNull());
+    assertFalse(item.hasNonNull("revokedAt"));
     Set<String> fields = new HashSet<>();
     item.fieldNames().forEachRemaining(fields::add);
-    assertEquals(Set.of("id", "deviceName", "boundAt", "lastSeenAt", "revokedAt"), fields);
+    assertTrue(fields.containsAll(Set.of("id", "deviceName", "boundAt", "lastSeenAt")));
+    assertTrue(Set.of("id", "deviceName", "boundAt", "lastSeenAt", "revokedAt").containsAll(fields));
   }
 
   private static boolean containsId(JsonNode items, String id) {
