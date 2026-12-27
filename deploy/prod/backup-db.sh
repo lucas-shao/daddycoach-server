@@ -18,22 +18,34 @@ require_docker_access
 : "${BACKUP_DIR:?BACKUP_DIR is required}"
 
 RETENTION_DAYS="${BACKUP_RETENTION_DAYS:-14}"
+umask 077
 mkdir -p "$BACKUP_DIR"
 chmod 700 "$BACKUP_DIR"
 
 STAMP="$(shanghai_now)"
 DUMP_PATH="$BACKUP_DIR/daddycoach-${STAMP}.dump"
+TMP_DUMP="${DUMP_PATH}.tmp"
+
+cleanup_tmp_dump() {
+  rm -f "$TMP_DUMP"
+}
+trap cleanup_tmp_dump EXIT
 
 docker exec daddycoach-prod-postgres \
-  pg_dump -Fc -U "$POSTGRES_USER" -d "$POSTGRES_DB" > "$DUMP_PATH"
+  pg_dump -Fc -U "$POSTGRES_USER" -d "$POSTGRES_DB" > "$TMP_DUMP"
+chmod 600 "$TMP_DUMP"
 
-if [[ ! -s "$DUMP_PATH" ]]; then
+if [[ ! -s "$TMP_DUMP" ]]; then
   echo "Backup dump is empty: $DUMP_PATH" >&2
-  rm -f "$DUMP_PATH"
+  rm -f "$TMP_DUMP"
   exit 1
 fi
 
-docker exec -i daddycoach-prod-postgres pg_restore -l > /dev/null < "$DUMP_PATH"
+docker exec -i daddycoach-prod-postgres pg_restore -l > /dev/null < "$TMP_DUMP"
+
+mv -f "$TMP_DUMP" "$DUMP_PATH"
+chmod 600 "$DUMP_PATH"
+trap - EXIT
 
 echo "Wrote $DUMP_PATH ($(wc -c < "$DUMP_PATH") bytes)"
 

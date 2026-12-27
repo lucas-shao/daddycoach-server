@@ -328,4 +328,290 @@ else
   echo "SKIP: docker compose is not available for config rendering"
 fi
 
+# Backup dumps must be owner-only even when the process umask is permissive.
+BACKUP_ENV="$WORKDIR/backup.env"
+BACKUP_DIR_TEST="$WORKDIR/backups"
+write_fake_env "$BACKUP_ENV"
+{
+  printf 'BACKUP_DIR=%s\n' "$BACKUP_DIR_TEST"
+  printf 'BACKUP_RETENTION_DAYS=14\n'
+} >> "$BACKUP_ENV"
+chmod 600 "$BACKUP_ENV"
+mkdir -p "$BACKUP_DIR_TEST"
+chmod 700 "$BACKUP_DIR_TEST"
+
+cat > "$FAKE_BIN/docker" <<'EOF'
+#!/usr/bin/env bash
+set -euo pipefail
+cmd="${1:-}"
+shift || true
+if [[ "$cmd" == "info" ]]; then
+  exit 0
+fi
+if [[ "$cmd" == "compose" && "${1:-}" == "version" ]]; then
+  echo "Docker Compose version v2"
+  exit 0
+fi
+if [[ "$cmd" == "exec" ]]; then
+  args="$*"
+  if [[ "$args" == *"pg_dump"* ]]; then
+    printf 'FAKE-PGDUMP-CUSTOM-FORMAT\n'
+    exit 0
+  fi
+  if [[ "$args" == *"pg_restore"* ]]; then
+    cat >/dev/null
+    exit 0
+  fi
+  echo "unexpected docker exec args: $args" >&2
+  exit 2
+fi
+echo "unexpected docker command: $cmd $*" >&2
+exit 2
+EOF
+chmod +x "$FAKE_BIN/docker"
+
+(
+  umask 000
+  PATH="$FAKE_BIN:$PATH" DADDYCOACH_ENV_FILE="$BACKUP_ENV" bash "$SCRIPT_DIR/backup-db.sh" >"$WORKDIR/backup.out" 2>"$WORKDIR/backup.err"
+)
+dump_file=""
+for candidate in "$BACKUP_DIR_TEST"/daddycoach-*.dump; do
+  [[ -f "$candidate" ]] || continue
+  dump_file="$candidate"
+  break
+done
+[[ -n "$dump_file" && -s "$dump_file" ]] || fail "backup-db.sh did not write a non-empty dump"
+dump_mode="$(stat -c '%a' "$dump_file" 2>/dev/null || stat -f '%OLp' "$dump_file")"
+[[ "$dump_mode" == "600" ]] || fail "backup dump mode is $dump_mode, expected 600"
+dir_mode="$(stat -c '%a' "$BACKUP_DIR_TEST" 2>/dev/null || stat -f '%OLp' "$BACKUP_DIR_TEST")"
+[[ "$dir_mode" == "700" ]] || fail "backup dir mode is $dir_mode, expected 700"
+if find "$BACKUP_DIR_TEST" -maxdepth 1 -type f -name 'daddycoach-*.dump.tmp' | grep -q .; then
+  fail "backup-db.sh left a temporary dump file behind"
+fi
+grep -q "umask 077" "$SCRIPT_DIR/backup-db.sh" || fail "backup-db.sh must set umask 077"
+grep -q 'chmod 600 "\$TMP_DUMP"' "$SCRIPT_DIR/backup-db.sh" || fail "backup-db.sh must chmod 600 the temp dump"
+grep -q 'chmod 600 "\$DUMP_PATH"' "$SCRIPT_DIR/backup-db.sh" || fail "backup-db.sh must chmod 600 the final dump"
+pass "backup-db.sh writes .dump files with mode 600"
+
+# Import must keep every version=3 clip, including multiple clips in the same scene.
+if grep -Eq 'scene = \{scene\} AND version = 3' "$SCRIPT_DIR/migrate-from-local.sh"; then
+  fail "migrate-from-local.sh still matches version=3 clips by scene"
+fi
+grep -q 'WHERE id = {id} AND family_id = {family}' "$SCRIPT_DIR/migrate-from-local.sh" \
+  || fail "migrate-from-local.sh must match dad_voice_clip rows by (id, family_id)"
+
+VOICE_BUNDLE="$WORKDIR/voice-bundle"
+mkdir -p "$VOICE_BUNDLE"
+python3 - "$VOICE_BUNDLE/manifest.json" <<'PY'
+import json, sys
+voices = []
+files = []
+for idx, scene in enumerate(["checkin"] * 3 + ["pb"] * 3, start=1):
+    clip_id = f"01VOICECLIP{idx:015d}"
+    media_id = f"01VOICEMEDIA{idx:014d}"
+    item = {
+        "id": clip_id,
+        "mediaId": media_id,
+        "scene": scene,
+        "durationMs": 1200 + idx,
+        "source": "recorded",
+        "transcript": f"{scene}-{idx}",
+        "isActive": True,
+        "version": 3,
+        "storageKey": f"src/{media_id}",
+        "mediaType": "audio/mp4",
+        "byteSize": 2048,
+        "owner": "dad",
+        "purpose": "DAD_VOICE_CLIP",
+        "status": "ready",
+        "sha256": "0" * 64,
+    }
+    voices.append(item)
+    files.append(item)
+photos = []
+avatar = {
+    "id": "01PHOTOAVATAR0000000000001",
+    "mediaId": "01PHOTOMEDIAAVATAR00000001",
+    "scene": "avatar",
+    "expression": None,
+    "displayOrder": 0,
+    "isActive": True,
+    "version": 1,
+    "storageKey": "src/avatar",
+    "mediaType": "image/png",
+    "byteSize": 1024,
+    "durationMs": None,
+    "owner": "dad",
+    "purpose": "DAD_PHOTO",
+    "status": "ready",
+    "sha256": "1" * 64,
+}
+photos.append(avatar)
+files.append(avatar)
+for idx in range(1, 8):
+    photo = {
+        "id": f"01PHOTOCELEB{idx:014d}",
+        "mediaId": f"01PHOTOMEDIACELEB{idx:09d}",
+        "scene": "pb_celebration",
+        "expression": "smile",
+        "displayOrder": idx,
+        "isActive": True,
+        "version": 1,
+        "storageKey": f"src/celeb-{idx}",
+        "mediaType": "image/png",
+        "byteSize": 1024,
+        "durationMs": None,
+        "owner": "dad",
+        "purpose": "DAD_PHOTO",
+        "status": "ready",
+        "sha256": "2" * 64,
+    }
+    photos.append(photo)
+    files.append(photo)
+manifest = {
+    "sourceFamilyId": "01SOURCEFAMILY000000000001",
+    "voices": voices,
+    "photos": photos,
+    "files": files,
+}
+with open(sys.argv[1], "w", encoding="utf-8") as fh:
+    json.dump(manifest, fh)
+PY
+
+PROD_FAMILY="01PRODFAMILY00000000000001"
+PROD_CHILD="01PRODCHILD000000000000001"
+python3 - "$SCRIPT_DIR/migrate-from-local.sh" "$VOICE_BUNDLE" "$PROD_FAMILY" "$PROD_CHILD" > "$WORKDIR/import-voices.sql" <<'PY'
+import pathlib, sys
+script_path, bundle, family, child = sys.argv[1:5]
+text = pathlib.Path(script_path).read_text(encoding="utf-8")
+start_marker = 'python3 - "$BUNDLE_DIR" "$prod_family" "$prod_child" <<\'PY\' > /tmp/daddycoach-asset-import.sql\n'
+start = text.find(start_marker)
+if start < 0:
+    raise SystemExit("import SQL generator not found in migrate-from-local.sh")
+start += len(start_marker)
+end = text.find("\nPY\n", start)
+if end < 0:
+    raise SystemExit("import SQL generator terminator not found")
+code = text[start:end]
+sys.argv = ["generate-import-sql", bundle, family, child]
+exec(compile(code, script_path, "exec"), {"__name__": "__main__"})
+PY
+grep -q "01VOICECLIP000000000000001" "$WORKDIR/import-voices.sql" || fail "generated import SQL missing first voice clip id"
+if grep -Eq "scene = 'checkin' AND version = 3" "$WORKDIR/import-voices.sql"; then
+  fail "generated import SQL still matches version=3 clips by scene"
+fi
+
+psql_admin() {
+  PGPASSWORD="$PGPASSWORD" psql -h "$PGHOST" -p "$PGPORT" -U "$PGUSER" -d "$1" -v ON_ERROR_STOP=1 "${@:2}"
+}
+
+PGHOST="${PGHOST:-127.0.0.1}"
+PGPORT="${PGPORT:-5432}"
+PGUSER="${PGUSER:-${DADDYCOACH_DB_USER:-daddycoach}}"
+PGPASSWORD="${PGPASSWORD:-${DADDYCOACH_DB_PASSWORD:-daddycoach}}"
+SCRIPT_TEST_DB="daddycoach_prod_script_test"
+
+if command -v psql >/dev/null 2>&1 && psql_admin postgres -Atc "SELECT 1" >/dev/null 2>&1; then
+  psql_admin postgres -c "DROP DATABASE IF EXISTS ${SCRIPT_TEST_DB};" >/dev/null 2>&1
+  psql_admin postgres -c "CREATE DATABASE ${SCRIPT_TEST_DB};" >/dev/null
+  psql_admin "$SCRIPT_TEST_DB" >/dev/null <<SQL
+CREATE TABLE family (
+  id VARCHAR(26) PRIMARY KEY,
+  name VARCHAR(64) NOT NULL,
+  timezone VARCHAR(32) NOT NULL DEFAULT 'Asia/Shanghai',
+  passphrase_hash VARCHAR(255) NOT NULL,
+  dad_avatar_id VARCHAR(26),
+  dad_photo_ids JSONB NOT NULL DEFAULT '[]',
+  encouragement_clip_ids_by_scene JSONB NOT NULL DEFAULT '{}',
+  settings_version INT NOT NULL DEFAULT 1,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE TABLE media_asset (
+  id VARCHAR(26) PRIMARY KEY,
+  family_id VARCHAR(26) NOT NULL REFERENCES family(id),
+  child_id VARCHAR(26),
+  storage_key VARCHAR(255) NOT NULL UNIQUE,
+  media_type VARCHAR(64) NOT NULL,
+  byte_size BIGINT NOT NULL,
+  duration_ms INT,
+  owner VARCHAR(8) NOT NULL,
+  purpose VARCHAR(32) NOT NULL,
+  status VARCHAR(12) NOT NULL DEFAULT 'pending',
+  deleted_at TIMESTAMPTZ,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE TABLE dad_photo_asset (
+  id VARCHAR(26) PRIMARY KEY,
+  family_id VARCHAR(26) NOT NULL REFERENCES family(id),
+  media_id VARCHAR(26) NOT NULL REFERENCES media_asset(id),
+  scene VARCHAR(16) NOT NULL,
+  expression VARCHAR(32),
+  display_order INT NOT NULL DEFAULT 0,
+  is_active BOOLEAN NOT NULL DEFAULT true,
+  version INT NOT NULL DEFAULT 1,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE TABLE dad_voice_clip (
+  id VARCHAR(26) PRIMARY KEY,
+  family_id VARCHAR(26) NOT NULL REFERENCES family(id),
+  media_id VARCHAR(26) NOT NULL REFERENCES media_asset(id),
+  scene VARCHAR(24) NOT NULL,
+  duration_ms INT NOT NULL,
+  source VARCHAR(16) NOT NULL DEFAULT 'recorded',
+  transcript TEXT,
+  is_active BOOLEAN NOT NULL DEFAULT true,
+  version INT NOT NULL DEFAULT 1,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+ALTER TABLE family ADD CONSTRAINT fk_family_avatar FOREIGN KEY (dad_avatar_id) REFERENCES dad_photo_asset(id);
+INSERT INTO family (id, name, passphrase_hash) VALUES ('${PROD_FAMILY}', 'Prod', 'hash');
+INSERT INTO media_asset (id, family_id, storage_key, media_type, byte_size, owner, purpose, status)
+VALUES
+  ('01PLACEHOLDERMEDIA00000001', '${PROD_FAMILY}', '${PROD_FAMILY}/placeholder-checkin', 'audio/mp4', 100, 'dad', 'DAD_VOICE_CLIP', 'ready'),
+  ('01PLACEHOLDERMEDIA00000002', '${PROD_FAMILY}', '${PROD_FAMILY}/placeholder-pb', 'audio/mp4', 100, 'dad', 'DAD_VOICE_CLIP', 'ready');
+INSERT INTO dad_voice_clip (id, family_id, media_id, scene, duration_ms, source, transcript, is_active, version)
+VALUES
+  ('01PLACEHOLDERCLIP000000001', '${PROD_FAMILY}', '01PLACEHOLDERMEDIA00000001', 'checkin', 800, 'recorded', 'placeholder-checkin', true, 1),
+  ('01PLACEHOLDERCLIP000000002', '${PROD_FAMILY}', '01PLACEHOLDERMEDIA00000002', 'pb', 800, 'recorded', 'placeholder-pb', true, 1);
+SQL
+
+  psql_admin "$SCRIPT_TEST_DB" < "$WORKDIR/import-voices.sql" >/dev/null
+  voice_count="$(psql_admin "$SCRIPT_TEST_DB" -Atc "SELECT COUNT(*) FROM dad_voice_clip WHERE family_id = '${PROD_FAMILY}' AND is_active = true AND version = 3")"
+  checkin_count="$(psql_admin "$SCRIPT_TEST_DB" -Atc "SELECT COUNT(*) FROM dad_voice_clip WHERE family_id = '${PROD_FAMILY}' AND scene = 'checkin' AND version = 3")"
+  pb_count="$(psql_admin "$SCRIPT_TEST_DB" -Atc "SELECT COUNT(*) FROM dad_voice_clip WHERE family_id = '${PROD_FAMILY}' AND scene = 'pb' AND version = 3")"
+  distinct_ids="$(psql_admin "$SCRIPT_TEST_DB" -Atc "SELECT COUNT(DISTINCT id) FROM dad_voice_clip WHERE family_id = '${PROD_FAMILY}' AND version = 3")"
+  placeholder_count="$(psql_admin "$SCRIPT_TEST_DB" -Atc "SELECT COUNT(*) FROM dad_voice_clip WHERE family_id = '${PROD_FAMILY}' AND version <> 3")"
+  imported_ids="$(psql_admin "$SCRIPT_TEST_DB" -Atc "SELECT string_agg(id, ',' ORDER BY id) FROM dad_voice_clip WHERE family_id = '${PROD_FAMILY}' AND version = 3")"
+  [[ "$voice_count" == "6" ]] || fail "first import kept ${voice_count} version=3 clips, expected 6"
+  [[ "$checkin_count" == "3" ]] || fail "first import kept ${checkin_count} checkin version=3 clips, expected 3"
+  [[ "$pb_count" == "3" ]] || fail "first import kept ${pb_count} pb version=3 clips, expected 3"
+  [[ "$distinct_ids" == "6" ]] || fail "first import kept ${distinct_ids} distinct version=3 clip ids, expected 6"
+  [[ "$placeholder_count" == "2" ]] || fail "placeholder clips were not preserved"
+  [[ "$imported_ids" == "01VOICECLIP000000000000001,01VOICECLIP000000000000002,01VOICECLIP000000000000003,01VOICECLIP000000000000004,01VOICECLIP000000000000005,01VOICECLIP000000000000006" ]] \
+    || fail "imported clip ids mismatch: ${imported_ids}"
+
+  psql_admin "$SCRIPT_TEST_DB" < "$WORKDIR/import-voices.sql" >/dev/null
+  voice_count="$(psql_admin "$SCRIPT_TEST_DB" -Atc "SELECT COUNT(*) FROM dad_voice_clip WHERE family_id = '${PROD_FAMILY}' AND is_active = true AND version = 3")"
+  checkin_count="$(psql_admin "$SCRIPT_TEST_DB" -Atc "SELECT COUNT(*) FROM dad_voice_clip WHERE family_id = '${PROD_FAMILY}' AND scene = 'checkin' AND version = 3")"
+  pb_count="$(psql_admin "$SCRIPT_TEST_DB" -Atc "SELECT COUNT(*) FROM dad_voice_clip WHERE family_id = '${PROD_FAMILY}' AND scene = 'pb' AND version = 3")"
+  total_voice_rows="$(psql_admin "$SCRIPT_TEST_DB" -Atc "SELECT COUNT(*) FROM dad_voice_clip WHERE family_id = '${PROD_FAMILY}'")"
+  imported_ids="$(psql_admin "$SCRIPT_TEST_DB" -Atc "SELECT string_agg(id, ',' ORDER BY id) FROM dad_voice_clip WHERE family_id = '${PROD_FAMILY}' AND version = 3")"
+  [[ "$voice_count" == "6" ]] || fail "re-import kept ${voice_count} version=3 clips, expected 6"
+  [[ "$checkin_count" == "3" && "$pb_count" == "3" ]] || fail "re-import scene counts checkin=${checkin_count} pb=${pb_count}"
+  [[ "$total_voice_rows" == "8" ]] || fail "re-import changed total dad_voice_clip rows to ${total_voice_rows}, expected 8"
+  [[ "$imported_ids" == "01VOICECLIP000000000000001,01VOICECLIP000000000000002,01VOICECLIP000000000000003,01VOICECLIP000000000000004,01VOICECLIP000000000000005,01VOICECLIP000000000000006" ]] \
+    || fail "re-import clip ids mismatch: ${imported_ids}"
+  psql_admin postgres -c "DROP DATABASE IF EXISTS ${SCRIPT_TEST_DB};" >/dev/null 2>&1
+  pass "importing 3 checkin + 3 pb version=3 clips preserves 6 distinct rows and is idempotent"
+else
+  if [[ "${GITHUB_ACTIONS:-}" == "true" ]]; then
+    fail "PostgreSQL is required to verify multi-clip version=3 import"
+  fi
+  echo "SKIP: PostgreSQL is not available for multi-clip version=3 import verification"
+fi
+
 echo "All deploy/prod script regression tests passed."
