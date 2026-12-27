@@ -1070,6 +1070,19 @@ PUT 需带 `version`；二次提醒开启时必须晚于首次。
 - `latestDadTextNote` 为跨日期最新一条文字留言：`revoked_at IS NULL`、`content` trim 后非空、`target_date` ≤ 服务端今天；按 `published_at DESC, created_at DESC, id DESC` 选取，不用 `updated_at`。没有符合条件的留言时为 `null`。字段至少包含 `id`、`targetDate`、`content`、`savedAt`、`version`，并与其它留言视图一样返回 `savedAt`。
 - `savedAt` 取最近一次内容保存时间 `published_at`，ISO 8601 且带 `+08:00`；新建或修改时更新，已读 / 已播放不改变。
 - 首页不等待 Codex：问候只读缓存或精选库。
+- `greeting.greetingText` 是「爸爸今天想对你说」，只保留亲情陪伴和日常鼓励。
+- `greeting.quoteText` / `quoteAuthor` / `funnyTwist` 仍是原字段名和字符串类型，内容改为「每日一诗」：`quoteText` 为古诗名句，`quoteAuthor` 为朝代·作者《诗题》（例如 `唐·王安石《梅花》`），`funnyTwist` 为四年级小朋友能读懂的一句白话赏析。同一天多次请求返回同一首诗。节日和节气当天优先返回对应诗。客户端只需把左栏标题从「今天的一句话」改成「每日一诗」。
+- 2026-12-27 示例（无当日缓存时，`greetingText` 取精选问候库；若库中已有当日爸爸问候，则保留原 `greetingText`，只替换诗句字段）：
+```json
+{
+  "date": "2026-12-27",
+  "greetingText": "跳绳计数时大声数出来，比较不容易乱。",
+  "quoteText": "海上生明月，天涯共此时。情人怨遥夜，竟夕起相思。",
+  "quoteAuthor": "唐·张九龄《望月怀远》",
+  "funnyTwist": "海上升起明月，远方的人也在同一时刻看着它。因为思念，一整夜都睡不着。",
+  "source": "FALLBACK_BANK"
+}
+```
 - 计划项附带 `iconKey`、`unit`。若项目后来被软删除，历史日期（今天之前）仍返回该项目真实 `name`、`iconKey`、`unit`；今天尚未完成且项目已删除的安排不再展示。
 
 #### GET `/greetings/today` — D

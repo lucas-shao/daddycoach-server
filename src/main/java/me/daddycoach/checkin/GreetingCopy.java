@@ -6,9 +6,10 @@ import java.util.Map;
 public final class GreetingCopy {
   public static final List<String> FORBIDDEN = List.of("数学", "英文", "英语", "单词", "做题", "跟读", "错题");
   public static final String WEEKLY_PROMPT = """
-      请为小朋友生成今日爸爸问候。主题仅限亲情、兴趣运动（钢琴、舞蹈、跳绳、颠球）和日常鼓励。
+      请为小朋友生成今日「爸爸今天想对你说」。主题仅限亲情陪伴、兴趣运动（钢琴、舞蹈、跳绳、颠球）和日常鼓励。
+      不要写古诗、名句、节日诗词或赏析，这些由「每日一诗」单独提供。
       禁止出现以下词语：数学、英文、英语、单词、做题、跟读、错题。
-      输出 JSON：greetingText, quoteText, quoteAuthor, funnyTwist。
+      输出 JSON：greetingText。
       """;
 
   private GreetingCopy() {}
@@ -29,10 +30,11 @@ public final class GreetingCopy {
     if (greeting == null) {
       return true;
     }
-    return containsForbidden(string(greeting.get("greetingText"), greeting.get("greeting_text")))
-        || containsForbidden(string(greeting.get("quoteText"), greeting.get("quote_text")))
-        || containsForbidden(string(greeting.get("quoteAuthor"), greeting.get("quote_author")))
-        || containsForbidden(string(greeting.get("funnyTwist"), greeting.get("funny_twist")));
+    return greetingTextUnsafe(string(greeting.get("greetingText"), greeting.get("greeting_text")));
+  }
+
+  public static boolean greetingTextUnsafe(String greetingText) {
+    return greetingText == null || greetingText.isBlank() || containsForbidden(greetingText);
   }
 
   public static String restrictedPrompt(String original) {
