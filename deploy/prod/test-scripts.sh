@@ -298,6 +298,7 @@ grep -q "mem_limit: 128m" "$SCRIPT_DIR/docker-compose.yml" || fail "caddy mem_li
 grep -q "shared_buffers=128MB" "$SCRIPT_DIR/docker-compose.yml" || fail "postgres shared_buffers missing"
 grep -q "maintenance_work_mem=32MB" "$SCRIPT_DIR/docker-compose.yml" || fail "postgres maintenance_work_mem missing"
 grep -q "max_connections=30" "$SCRIPT_DIR/docker-compose.yml" || fail "postgres max_connections missing"
+grep -q 'Permissions-Policy "camera=(self), microphone=(self), geolocation=()"' "$SCRIPT_DIR/Caddyfile" || fail "Caddyfile must allow same-origin camera and microphone"
 grep -q -- "-Xmx384m" "$SCRIPT_DIR/docker-compose.yml" || fail "JVM heap cap missing"
 grep -q "MaxMetaspaceSize=160m" "$SCRIPT_DIR/docker-compose.yml" || fail "JVM metaspace cap missing"
 if grep -q "build:" "$SCRIPT_DIR/docker-compose.yml"; then
