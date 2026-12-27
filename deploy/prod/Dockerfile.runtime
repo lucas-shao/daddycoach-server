@@ -9,7 +9,7 @@ LABEL org.opencontainers.image.title="daddycoach-server" \
       org.opencontainers.image.created="${APP_BUILD_TIME}" \
       me.daddycoach.git-sha="${APP_GIT_SHA}"
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends wget ffmpeg \
+    && apt-get install -y --no-install-recommends wget ffmpeg webp \
     && rm -rf /var/lib/apt/lists/* \
     && useradd --system --uid 10001 --create-home --home-dir /app daddycoach \
     && mkdir -p /var/lib/daddycoach/media \

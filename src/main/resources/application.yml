@@ -48,6 +48,8 @@ daddycoach:
     public-base-url: ${DADDYCOACH_MEDIA_PUBLIC_BASE_URL:}
     ffmpeg-path: ${DADDYCOACH_FFMPEG_PATH:ffmpeg}
     ffprobe-path: ${DADDYCOACH_FFPROBE_PATH:ffprobe}
+    cwebp-path: ${DADDYCOACH_CWEBP_PATH:cwebp}
+    webp-quality: ${DADDYCOACH_WEBP_QUALITY:80}
     ffmpeg-timeout-seconds: ${DADDYCOACH_FFMPEG_TIMEOUT_SECONDS:30}
     legacy-audio-backfill-enabled: ${DADDYCOACH_LEGACY_AUDIO_BACKFILL_ENABLED:true}
   seed-enabled: ${DADDYCOACH_SEED_ENABLED:false}
@@ -67,6 +69,7 @@ daddycoach:
   parent-verification-ttl-minutes: 10
   pairing-ttl-minutes: 10
   playback-ttl-minutes: 5
+  playback-bucket-seconds: 3600
   features:
     learning:
       enabled: ${DADDYCOACH_FEATURES_LEARNING_ENABLED:false}

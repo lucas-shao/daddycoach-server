@@ -26,6 +26,7 @@ public class DaddyCoachProperties {
   private int parentVerificationTtlMinutes = 10;
   private int pairingTtlMinutes = 10;
   private int playbackTtlMinutes = 5;
+  private int playbackBucketSeconds = 3600;
   private Features features = new Features();
   private Maintenance maintenance = new Maintenance();
 
@@ -94,6 +95,20 @@ public class DaddyCoachProperties {
     return 30;
   }
 
+  public String mediaCwebpPath() {
+    if (media != null && media.getCwebpPath() != null && !media.getCwebpPath().isBlank()) {
+      return media.getCwebpPath().trim();
+    }
+    return "cwebp";
+  }
+
+  public int mediaWebpQuality() {
+    if (media != null && media.getWebpQuality() > 0 && media.getWebpQuality() <= 100) {
+      return media.getWebpQuality();
+    }
+    return 80;
+  }
+
   public String playbackUrl(String mediaId, String ticket) {
     String path = "/api/v1/media/" + mediaId + "/content?ticket=" + ticket;
     String base = mediaPublicBaseUrl();
@@ -120,6 +135,8 @@ public class DaddyCoachProperties {
   public void setPairingTtlMinutes(int pairingTtlMinutes) { this.pairingTtlMinutes = pairingTtlMinutes; }
   public int getPlaybackTtlMinutes() { return playbackTtlMinutes; }
   public void setPlaybackTtlMinutes(int playbackTtlMinutes) { this.playbackTtlMinutes = playbackTtlMinutes; }
+  public int getPlaybackBucketSeconds() { return playbackBucketSeconds; }
+  public void setPlaybackBucketSeconds(int playbackBucketSeconds) { this.playbackBucketSeconds = playbackBucketSeconds; }
   public Features getFeatures() { return features; }
   public void setFeatures(Features features) { this.features = features; }
   public Maintenance getMaintenance() { return maintenance; }
@@ -155,6 +172,8 @@ public class DaddyCoachProperties {
     private String publicBaseUrl = "";
     private String ffmpegPath = "";
     private String ffprobePath = "ffprobe";
+    private String cwebpPath = "cwebp";
+    private int webpQuality = 80;
     private int ffmpegTimeoutSeconds = 30;
     private boolean legacyAudioBackfillEnabled = true;
     public String getPublicBaseUrl() { return publicBaseUrl; }
@@ -165,6 +184,10 @@ public class DaddyCoachProperties {
     public void setFfprobePath(String ffprobePath) { this.ffprobePath = ffprobePath; }
     public int getFfmpegTimeoutSeconds() { return ffmpegTimeoutSeconds; }
     public void setFfmpegTimeoutSeconds(int ffmpegTimeoutSeconds) { this.ffmpegTimeoutSeconds = ffmpegTimeoutSeconds; }
+    public String getCwebpPath() { return cwebpPath; }
+    public void setCwebpPath(String cwebpPath) { this.cwebpPath = cwebpPath; }
+    public int getWebpQuality() { return webpQuality; }
+    public void setWebpQuality(int webpQuality) { this.webpQuality = webpQuality; }
     public boolean isLegacyAudioBackfillEnabled() { return legacyAudioBackfillEnabled; }
     public void setLegacyAudioBackfillEnabled(boolean legacyAudioBackfillEnabled) {
       this.legacyAudioBackfillEnabled = legacyAudioBackfillEnabled;

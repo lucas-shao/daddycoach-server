@@ -36,8 +36,8 @@ jobs:
           distribution: temurin
           java-version: "21"
           cache: maven
-      - name: Install ffmpeg
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg
+      - name: Install ffmpeg and webp
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg webp
       - name: Run tests
         run: ./mvnw -B clean test
       - name: Local script regression tests
