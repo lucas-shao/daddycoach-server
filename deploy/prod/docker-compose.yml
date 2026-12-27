@@ -1,0 +1,139 @@
+name: daddycoach-prod
+
+# Single-host production stack for AWS Lightsail $7:
+# 1 GB RAM / 2 vCPU / 40 GB SSD, Ubuntu 24.04 LTS, amd64 or arm64.
+# postgres and daddycoach-server stay on the internal compose network with no host ports.
+# Only Caddy publishes 80/443.
+# The 1 GB host must load a prebuilt daddycoach-server image. Do not build Maven/Node here.
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: daddycoach-prod-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB}
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      TZ: Asia/Shanghai
+      PGTZ: Asia/Shanghai
+    command:
+      - postgres
+      - -c
+      - shared_buffers=128MB
+      - -c
+      - work_mem=4MB
+      - -c
+      - maintenance_work_mem=32MB
+      - -c
+      - max_connections=30
+      - -c
+      - effective_cache_size=256MB
+      - -c
+      - timezone=Asia/Shanghai
+      - -c
+      - log_timezone=Asia/Shanghai
+    volumes:
+      - daddycoach-prod-pg:/var/lib/postgresql/data
+    networks:
+      - daddycoach-prod
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $$POSTGRES_USER -d $$POSTGRES_DB"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+      start_period: 10s
+    mem_limit: 256m
+    memswap_limit: 384m
+    mem_reservation: 128m
+    cpus: 0.60
+
+  daddycoach-server:
+    image: ${DADDYCOACH_SERVER_IMAGE:-daddycoach-server:prod}
+    container_name: daddycoach-prod-server
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      TZ: Asia/Shanghai
+      APP_GIT_SHA: ${APP_GIT_SHA:-unknown}
+      JAVA_OPTS: ${JAVA_OPTS:--Xms128m -Xmx384m -XX:MaxMetaspaceSize=160m -XX:+UseSerialGC -XX:ActiveProcessorCount=2}
+      JAVA_TOOL_OPTIONS: ${JAVA_TOOL_OPTIONS:--Xms128m -Xmx384m -XX:MaxMetaspaceSize=160m -XX:+UseSerialGC -XX:ActiveProcessorCount=2}
+      DADDYCOACH_DB_URL: jdbc:postgresql://postgres:5432/${POSTGRES_DB}
+      DADDYCOACH_DB_USER: ${POSTGRES_USER}
+      DADDYCOACH_DB_PASSWORD: ${POSTGRES_PASSWORD}
+      DADDYCOACH_DB_POOL_SIZE: ${DADDYCOACH_DB_POOL_SIZE:-4}
+      DADDYCOACH_FAMILY_NAME: ${DADDYCOACH_FAMILY_NAME:-我们家}
+      DADDYCOACH_FAMILY_PASSPHRASE: ${DADDYCOACH_FAMILY_PASSPHRASE}
+      DADDYCOACH_CHILD_NICKNAME: ${DADDYCOACH_CHILD_NICKNAME:-小朋友}
+      DADDYCOACH_MEDIA_HMAC_SECRET: ${DADDYCOACH_MEDIA_HMAC_SECRET}
+      DADDYCOACH_MEDIA_DIR: /var/lib/daddycoach/media
+      DADDYCOACH_COOKIE_SECURE: ${DADDYCOACH_COOKIE_SECURE:-true}
+      DADDYCOACH_SEED_ENABLED: "false"
+      DADDYCOACH_PUBLIC_BASE_URL: ${DADDYCOACH_PUBLIC_BASE_URL:-https://daddycoach.me}
+      DADDYCOACH_MEDIA_PUBLIC_BASE_URL: ${DADDYCOACH_MEDIA_PUBLIC_BASE_URL:-https://daddycoach.me}
+      DADDYCOACH_ALLOWED_ORIGINS: ${DADDYCOACH_ALLOWED_ORIGINS:-https://daddycoach.me,https://www.daddycoach.me}
+      DADDYCOACH_AI_ADAPTER: ${DADDYCOACH_AI_ADAPTER:-mock}
+      DADDYCOACH_AI_PROVIDER: ${DADDYCOACH_AI_PROVIDER:-mock}
+      DADDYCOACH_FEATURES_LEARNING_ENABLED: ${DADDYCOACH_FEATURES_LEARNING_ENABLED:-false}
+      DADDYCOACH_FFMPEG_PATH: ffmpeg
+      DADDYCOACH_FFPROBE_PATH: ffprobe
+    volumes:
+      - daddycoach-prod-media:/var/lib/daddycoach/media
+    networks:
+      - daddycoach-prod
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8080/api/v1/health | grep -q '\"status\":\"UP\"'"]
+      interval: 10s
+      timeout: 5s
+      retries: 18
+      start_period: 50s
+    mem_limit: 576m
+    memswap_limit: 768m
+    mem_reservation: 256m
+    cpus: 1.10
+    labels:
+      org.opencontainers.image.revision: ${APP_GIT_SHA:-unknown}
+      me.daddycoach.git-sha: ${APP_GIT_SHA:-unknown}
+
+  caddy:
+    image: caddy:2-alpine
+    container_name: daddycoach-prod-caddy
+    restart: unless-stopped
+    depends_on:
+      daddycoach-server:
+        condition: service_healthy
+    ports:
+      - "80:80"
+      - "443:443"
+    environment:
+      TZ: Asia/Shanghai
+      DADDYCOACH_DOMAIN: ${DADDYCOACH_DOMAIN:-daddycoach.me}
+      CADDY_ACME_EMAIL: ${CADDY_ACME_EMAIL:-}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - ${H5_DIST_DIR:-/opt/daddycoach/h5-dist}:/srv/h5:ro
+      - daddycoach-prod-caddy-data:/data
+      - daddycoach-prod-caddy-config:/config
+    networks:
+      - daddycoach-prod
+    mem_limit: 128m
+    memswap_limit: 192m
+    mem_reservation: 64m
+    cpus: 0.25
+
+networks:
+  daddycoach-prod:
+    name: daddycoach-prod
+    driver: bridge
+
+volumes:
+  daddycoach-prod-pg:
+    name: daddycoach-prod-pg
+  daddycoach-prod-media:
+    name: daddycoach-prod-media
+  daddycoach-prod-caddy-data:
+    name: daddycoach-prod-caddy-data
+  daddycoach-prod-caddy-config:
+    name: daddycoach-prod-caddy-config
