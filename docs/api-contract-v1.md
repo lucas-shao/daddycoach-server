@@ -1167,19 +1167,20 @@ PUT 需带 `version`；二次提醒开启时必须晚于首次。
 日历不返回说明原文。
 
 #### GET `/check-ins/{date}` — D / F
-每日详情：当日计划（分列必打卡与实际分配的今日选择）、完成时间、活动成绩、PB、学习摘要、今日挑战、爸爸留言（按目标日归档，B1 规则）、已说明及后来完成标记。计划项与 `activities` 均返回项目 `name`、`iconKey`、`unit`；项目软删除后，历史日期仍返回真实名称和图标，不会留空或回退成「加练」。
+每日详情：当日计划（分列必打卡与实际分配的今日选择）、完成时间、活动成绩、PB、学习摘要、今日挑战、爸爸留言（按目标日归档，B1 规则）、已说明及后来完成标记。计划项与 `activities` 均返回项目 `name`、`iconKey`、`unit`；项目软删除后，历史日期仍返回真实名称和图标，不会留空或回退成「加练」。`incompleteReasons` 与 `GET /home` 同结构。`activities[]` 另含与 `GET /activity-records` 一致的 `source`、`planItemId`、`businessDate`、`metricType`。
 ```json
 {
   "businessDate": "2026-12-22",
   "checkIn": { "status": "completed", "checkedInAt": "2026-12-22T19:20:00+08:00", "plannedCount": 3, "completedCount": 3, "streakDays": 4 },
   "mandatory": [ { "planItemId": "01J...", "name": "钢琴", "status": "completed", "completedAt": "2026-12-22T18:28:00+08:00", "result": { "value": 25, "unit": "分钟" }, "isBreakthrough": false, "explained": false, "completedLater": false } ],
   "optional": [ { "planItemId": "01J...", "name": "舞蹈", "assignmentNote": "从选择池抽到 · 没有换过", "status": "completed" } ],
-  "activities": [ ],
+  "activities": [ { "id": "01J...", "activityTypeId": "01J...", "name": "跳绳", "iconKey": "rope", "value": 128, "unit": "个", "version": 1, "source": "plan", "planItemId": "01J...", "businessDate": "2026-12-22", "metricType": "count" } ],
+  "incompleteReasons": [ { "id": "01J...", "targetItemIds": ["01J..."], "status": "active", "version": 1, "contentDeleted": false, "transcript": null, "reasonTag": "tired", "hasVoice": false, "durationSec": null } ],
   "challenge": { "total": 2, "completed": 1 },
   "dadNote": null
 }
 ```
-`dadNote` 含 `savedAt`。
+`dadNote` 含 `savedAt`。`activities[].planItemId` 在加练记录上可为 `null`（JSON 可能省略该键）。
 
 ### 5.3 活动记录与 PB（P2）
 
@@ -1208,7 +1209,7 @@ PUT 需带 `version`；二次提醒开启时必须晚于首次。
 `pbOutcome`：`baseline`（首次，不弹彩蛋）/ `breakthrough` / `tied` / `normal` / `not_applicable`。
 
 #### GET `/activity-records?activityTypeId=&from=&to=&limit=&cursor=` — D / F
-默认最近 30 天，同日多次分别列出。每项含 `activityTypeId`、`name`、`iconKey`、`unit`、`value`、`isBreakthrough`、`completedAt`、`version`、`source`。即使对应项目已被软删除，仍返回该项目当前保存的真实 `name`、`iconKey`、`unit`，不会留空或回退成「加练」。
+默认最近 30 天，同日多次分别列出。每项含 `activityTypeId`、`name`、`iconKey`、`unit`、`value`、`isBreakthrough`、`completedAt`、`businessDate`、`version`、`source`、`planItemId`、`metricType`。`planItemId` 在加练记录上可为 `null`。即使对应项目已被软删除，仍返回该项目当前保存的真实 `name`、`iconKey`、`unit`，不会留空或回退成「加练」。
 
 #### PATCH `/activity-records/{id}` — D
 `{ "version": 1, "value": 120, "outlierConfirmToken": null }`。只允许更正成绩，类型、单位、日期不变。响应同创建（不含新庆祝），并重算 PB、突破标记、当日计划、今日选择、打卡与连续天数。
@@ -1221,7 +1222,7 @@ PUT 需带 `version`；二次提醒开启时必须晚于首次。
 { "items": [ { "activityTypeId": "01J...", "name": "跳绳", "iconKey": "rope", "unit": "个", "isActive": true, "bestValue": 128, "achievedAt": "2026-12-23T18:46:00+08:00", "recordId": "01J...", "recentEvents": [ { "newValue": 128, "previousValue": 120, "delta": 8, "achievedAt": "2026-12-23T18:46:00+08:00" } ] },
              { "activityTypeId": "01J...", "name": "颠球", "iconKey": "juggling", "unit": "个", "isActive": true, "bestValue": null } ] }
 ```
-已软删除但仍有个人最好成绩的项目继续返回真实 `name`、`iconKey`、`unit`，并带 `isActive: false`。
+已软删除但仍有个人最好成绩的项目继续返回真实 `name`、`iconKey`、`unit`，并带 `isActive: false`。`recentEvents` 只包含该 `activityTypeId` 下 `valid = true` 的突破，按 `achievedAt` 倒序最多 5 条；无个人最好成绩时不返回 `achievedAt`、`recordId`、`recentEvents`。
 
 #### GET `/personal-bests/{typeId}/events` — D / F
 历史突破序列（最新在前）。

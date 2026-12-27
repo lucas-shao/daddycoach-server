@@ -421,6 +421,7 @@ public class PlanService {
     for (int i = 0; i < 7; i++) {
       LocalDate date = weekStart.plusDays(i);
       boolean historicalDate = date.isBefore(today);
+      Set<String> completedIds = new HashSet<>(checkInService.completedItemIds(childId, date));
       List<Map<String, Object>> items = jdbc.query(
           """
           SELECT i.*, t.code, t.name FROM weekly_plan_item i
@@ -437,7 +438,7 @@ public class PlanService {
             m.put("name", rs.getString("name"));
             m.put("requirementType", "MANDATORY");
             m.put("displayOrder", rs.getInt("display_order"));
-            m.put("status", checkInService.displayItemStatus(childId, itemId, date, rs.getString("status")));
+            m.put("status", completedIds.contains(itemId) ? "completed" : "pending");
             m.put("locked", rs.getTimestamp("locked_at") != null);
             return m;
           },
