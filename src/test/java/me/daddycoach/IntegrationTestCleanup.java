@@ -45,5 +45,59 @@ final class IntegrationTestCleanup {
     jdbc.update("DELETE FROM idempotency_record");
     jdbc.update("UPDATE child_profile SET nickname = '小朋友'");
     jdbc.update("UPDATE device_binding SET revoked_at = now() WHERE revoked_at IS NULL");
+    jdbc.update("DELETE FROM activity_type WHERE is_preset = false");
+    jdbc.update(
+        """
+        UPDATE activity_type SET
+          name = CASE code
+            WHEN 'piano' THEN '钢琴'
+            WHEN 'dance' THEN '舞蹈'
+            WHEN 'rope' THEN '跳绳'
+            WHEN 'juggling' THEN '颠球'
+            WHEN 'english_daily' THEN '英语'
+            WHEN 'reading' THEN '阅读'
+            WHEN 'math' THEN '数学'
+            WHEN 'english' THEN '英文'
+            ELSE name
+          END,
+          icon_key = CASE code
+            WHEN 'piano' THEN 'piano'
+            WHEN 'dance' THEN 'dance'
+            WHEN 'rope' THEN 'rope'
+            WHEN 'juggling' THEN 'juggling'
+            WHEN 'english_daily' THEN 'english_daily'
+            WHEN 'reading' THEN 'reading'
+            WHEN 'math' THEN 'math'
+            WHEN 'english' THEN 'english'
+            ELSE icon_key
+          END,
+          metric_type = CASE
+            WHEN code IN ('rope','juggling') THEN 'count'
+            WHEN code IN ('math','english') THEN 'learning'
+            WHEN is_preset THEN 'minutes'
+            ELSE metric_type
+          END,
+          unit = CASE
+            WHEN code IN ('rope','juggling') THEN '个'
+            WHEN code IN ('math','english') THEN NULL
+            WHEN is_preset THEN '分钟'
+            ELSE unit
+          END,
+          pb_enabled = CASE WHEN code IN ('math','english') THEN false ELSE pb_enabled END,
+          is_active = CASE WHEN code IN ('piano','dance','rope','juggling','english_daily','reading') THEN true ELSE is_active END,
+          sort_order = CASE code
+            WHEN 'piano' THEN 0
+            WHEN 'dance' THEN 1
+            WHEN 'rope' THEN 2
+            WHEN 'juggling' THEN 3
+            WHEN 'english_daily' THEN 4
+            WHEN 'reading' THEN 5
+            WHEN 'math' THEN 6
+            WHEN 'english' THEN 7
+            ELSE sort_order
+          END,
+          version = 1
+        WHERE is_preset = true
+        """);
   }
 }

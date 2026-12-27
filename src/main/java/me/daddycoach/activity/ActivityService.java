@@ -47,7 +47,7 @@ public class ActivityService {
     AuthService.requireDevice(principal);
     String typeId = String.valueOf(body.get("activityTypeId"));
     Map<String, Object> type = type(principal.familyId(), typeId);
-    learningScope.rejectHiddenWrite(type);
+    learningScope.rejectInactiveWrite(type);
     Integer value = body.get("value") == null ? null : ((Number) body.get("value")).intValue();
     validateValue(type, value, body.get("outlierConfirmToken") == null ? null : String.valueOf(body.get("outlierConfirmToken")), principal.childId());
     boolean offline = Boolean.TRUE.equals(body.get("offline")) || "true".equalsIgnoreCase(String.valueOf(body.get("offline")));
@@ -111,7 +111,7 @@ public class ActivityService {
     LocalDate toDate = to == null ? today : LocalDate.parse(to);
     int lim = limit == null ? 20 : Math.min(limit, 100);
     StringBuilder sql = new StringBuilder("""
-        SELECT r.* FROM activity_record r
+        SELECT r.*, t.name, t.icon_key, t.unit AS type_unit FROM activity_record r
         JOIN activity_type t ON t.id = r.activity_type_id
         WHERE r.child_id = ? AND r.deleted_at IS NULL AND r.business_date BETWEEN ? AND ?
         """);
@@ -175,9 +175,24 @@ public class ActivityService {
     AuthService.requireDadOrDevice(principal);
     List<Map<String, Object>> types = jdbc.queryForList(
         learningScope.disabled()
-            ? "SELECT * FROM activity_type WHERE family_id = ? AND pb_enabled = true AND is_active = true AND category <> 'learning' AND code NOT IN ('math','english')"
-            : "SELECT * FROM activity_type WHERE family_id = ? AND pb_enabled = true AND is_active = true",
-        principal.familyId());
+            ? """
+              SELECT * FROM activity_type t
+              WHERE t.family_id = ? AND t.pb_enabled = true
+                AND t.category <> 'learning' AND t.code NOT IN ('math','english')
+                AND (t.is_active = true OR EXISTS (
+                  SELECT 1 FROM personal_best pb WHERE pb.child_id = ? AND pb.activity_type_id = t.id
+                ))
+              ORDER BY t.sort_order, t.created_at, t.id
+              """
+            : """
+              SELECT * FROM activity_type t
+              WHERE t.family_id = ? AND t.pb_enabled = true
+                AND (t.is_active = true OR EXISTS (
+                  SELECT 1 FROM personal_best pb WHERE pb.child_id = ? AND pb.activity_type_id = t.id
+                ))
+              ORDER BY t.sort_order, t.created_at, t.id
+              """,
+        principal.familyId(), principal.childId());
     List<Map<String, Object>> items = new ArrayList<>();
     for (Map<String, Object> type : types) {
       List<Map<String, Object>> pb = jdbc.queryForList(
@@ -186,7 +201,9 @@ public class ActivityService {
       Map<String, Object> item = new LinkedHashMap<>();
       item.put("activityTypeId", type.get("id"));
       item.put("name", type.get("name"));
+      item.put("iconKey", type.get("icon_key"));
       item.put("unit", type.get("unit"));
+      item.put("isActive", type.get("is_active"));
       if (pb.isEmpty()) {
         item.put("bestValue", null);
       } else {
@@ -457,8 +474,11 @@ public class ActivityService {
     Map<String, Object> m = new LinkedHashMap<>();
     m.put("id", rs.getString("id"));
     m.put("activityTypeId", rs.getString("activity_type_id"));
+    m.put("name", rs.getString("name"));
+    m.put("iconKey", rs.getString("icon_key"));
     m.put("value", rs.getObject("value"));
-    m.put("unit", rs.getString("unit"));
+    String unit = rs.getString("unit");
+    m.put("unit", unit == null ? rs.getString("type_unit") : unit);
     m.put("completedAt", Times.format(rs.getTimestamp("completed_at").toInstant()));
     m.put("businessDate", rs.getDate("business_date").toString());
     m.put("isBreakthrough", rs.getBoolean("is_breakthrough"));

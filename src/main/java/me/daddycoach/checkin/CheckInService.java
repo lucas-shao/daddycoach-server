@@ -292,7 +292,7 @@ public class CheckInService {
         SELECT i.id FROM weekly_plan_item i
         JOIN activity_type t ON t.id = i.activity_type_id
         WHERE i.child_id = ? AND i.business_date = ? AND """
-            + " " + learningScope.visiblePlanItemSql("i", "t") + """
+            + " " + learningScope.planItemSqlForDate("i", "t", date.isBefore(Times.businessDate(clock))) + """
          ORDER BY i.display_order, i.id
         """,
         (rs, i) -> rs.getString(1), childId, java.sql.Date.valueOf(date));
@@ -372,8 +372,8 @@ public class CheckInService {
     }
     List<Map<String, Object>> items = jdbc.query(
         """
-        SELECT i.*, t.code, t.name FROM weekly_plan_item i JOIN activity_type t ON t.id = i.activity_type_id
-        WHERE i.child_id = ? AND i.business_date = ? AND """ + " " + learningScope.visiblePlanItemSql("i", "t") + """
+        SELECT i.*, t.code, t.name, t.icon_key, t.unit FROM weekly_plan_item i JOIN activity_type t ON t.id = i.activity_type_id
+        WHERE i.child_id = ? AND i.business_date = ? AND """ + " " + learningScope.planItemSqlForDate("i", "t", date.isBefore(Times.businessDate(clock))) + """
          ORDER BY i.display_order, i.id
         """,
         (rs, i) -> {
@@ -382,6 +382,8 @@ public class CheckInService {
           m.put("activityTypeId", rs.getString("activity_type_id"));
           m.put("code", rs.getString("code"));
           m.put("name", rs.getString("name"));
+          m.put("iconKey", rs.getString("icon_key"));
+          m.put("unit", rs.getString("unit"));
           String itemId = rs.getString("id");
           m.put("status", displayItemStatus(childId, itemId, date, rs.getString("status")));
           m.put("requirementType", rs.getString("requirement_type"));
@@ -524,7 +526,7 @@ public class CheckInService {
           WHERE i.id = ? AND i.status <> 'removed'
           """,
           itemId);
-      if (!found.isEmpty() && !learningScope.isHiddenType(found.getFirst()) && !learningScope.isInactive(found.getFirst())) {
+      if (!found.isEmpty() && !learningScope.isHiddenType(found.getFirst())) {
         visible.add(itemId);
       }
     }
@@ -532,21 +534,32 @@ public class CheckInService {
   }
 
   private List<Map<String, Object>> visibleActivities(String childId, LocalDate date) {
-    if (learningScope.enabled()) {
-      return jdbc.queryForList(
-          "SELECT id, activity_type_id, value, unit, completed_at, is_breakthrough, version FROM activity_record WHERE child_id = ? AND business_date = ? AND deleted_at IS NULL ORDER BY completed_at, server_seq",
-          childId, java.sql.Date.valueOf(date));
-    }
-    return jdbc.queryForList(
-        """
-        SELECT r.id, r.activity_type_id, r.value, r.unit, r.completed_at, r.is_breakthrough, r.version
+    String sql = """
+        SELECT r.id, r.activity_type_id, r.value, r.unit, r.completed_at, r.is_breakthrough, r.version,
+               t.name, t.icon_key, t.unit AS type_unit
         FROM activity_record r
         JOIN activity_type t ON t.id = r.activity_type_id
         WHERE r.child_id = ? AND r.business_date = ? AND r.deleted_at IS NULL
-          AND t.category <> 'learning' AND t.code NOT IN ('math','english')
+        """ + (learningScope.disabled()
+            ? " AND t.category <> 'learning' AND t.code NOT IN ('math','english') "
+            : "") + """
         ORDER BY r.completed_at, r.server_seq
-        """,
-        childId, java.sql.Date.valueOf(date));
+        """;
+    return jdbc.query(sql, (rs, i) -> {
+      Map<String, Object> m = new LinkedHashMap<>();
+      m.put("id", rs.getString("id"));
+      m.put("activity_type_id", rs.getString("activity_type_id"));
+      m.put("activityTypeId", rs.getString("activity_type_id"));
+      m.put("name", rs.getString("name"));
+      m.put("iconKey", rs.getString("icon_key"));
+      m.put("value", rs.getObject("value"));
+      String unit = rs.getString("unit");
+      m.put("unit", unit == null ? rs.getString("type_unit") : unit);
+      m.put("completed_at", rs.getTimestamp("completed_at"));
+      m.put("is_breakthrough", rs.getBoolean("is_breakthrough"));
+      m.put("version", rs.getInt("version"));
+      return m;
+    }, childId, java.sql.Date.valueOf(date));
   }
 
   private boolean sameCheckIn(Map<String, Object> row, String planId, List<String> planned, List<String> completed,

@@ -90,17 +90,41 @@ public class LearningScope {
 
   public String visibleTypeSql(String alias) {
     if (enabled()) {
-      return "true";
+      return alias + ".is_active = true";
     }
     return alias + ".is_active = true AND " + alias + ".category <> 'learning' AND "
         + alias + ".code NOT IN ('math','english')";
+  }
+
+  public String historicalTypeSql(String alias) {
+    if (enabled()) {
+      return "true";
+    }
+    return alias + ".category <> 'learning' AND " + alias + ".code NOT IN ('math','english')";
   }
 
   public String visiblePlanItemSql(String itemAlias, String typeAlias) {
     if (enabled()) {
       return itemAlias + ".status <> 'removed'";
     }
-    return itemAlias + ".status <> 'removed' AND " + visibleTypeSql(typeAlias);
+    return itemAlias + ".status <> 'removed' AND " + historicalTypeSql(typeAlias);
+  }
+
+  public String currentPlanItemSql(String itemAlias, String typeAlias) {
+    return visiblePlanItemSql(itemAlias, typeAlias)
+        + " AND (" + typeAlias + ".is_active = true OR " + itemAlias + ".status = 'completed' OR "
+        + itemAlias + ".locked_at IS NOT NULL)";
+  }
+
+  public String planItemSqlForDate(String itemAlias, String typeAlias, boolean historicalDate) {
+    return historicalDate ? visiblePlanItemSql(itemAlias, typeAlias) : currentPlanItemSql(itemAlias, typeAlias);
+  }
+
+  public void rejectInactiveWrite(Map<String, Object> type) {
+    if (isInactive(type)) {
+      throw new ApiException(HttpStatus.UNPROCESSABLE_ENTITY, "VALIDATION_FAILED", "该项目当前不可用");
+    }
+    rejectHiddenWrite(type);
   }
 
   public boolean isLearningJob(String jobType) {

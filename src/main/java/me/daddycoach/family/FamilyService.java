@@ -17,6 +17,7 @@ import me.daddycoach.common.Jsons;
 import me.daddycoach.common.Times;
 import me.daddycoach.common.Ulids;
 import me.daddycoach.config.DaddyCoachProperties;
+import me.daddycoach.plan.PlanService;
 import me.daddycoach.security.AuthPrincipal;
 import me.daddycoach.security.RateLimiter;
 import org.springframework.http.HttpStatus;
@@ -32,15 +33,17 @@ public class FamilyService {
   private final Clock clock;
   private final DaddyCoachProperties props;
   private final RateLimiter rateLimiter;
+  private final PlanService planService;
 
   public FamilyService(JdbcTemplate jdbc, AuthService authService, Jsons jsons, Clock clock,
-                       DaddyCoachProperties props, RateLimiter rateLimiter) {
+                       DaddyCoachProperties props, RateLimiter rateLimiter, PlanService planService) {
     this.jdbc = jdbc;
     this.authService = authService;
     this.jsons = jsons;
     this.clock = clock;
     this.props = props;
     this.rateLimiter = rateLimiter;
+    this.planService = planService;
   }
 
   public Map<String, Object> bootstrap(AuthPrincipal principal) {
@@ -194,6 +197,7 @@ public class FamilyService {
     data.put("dadPhotos", photos(familyId, true));
     data.put("encouragementClipsByScene", jsons.map(family.get("encouragement_clip_ids_by_scene")));
     data.put("activityTypesVersion", typeVersion);
+    data.put("activityTypes", planService.activeActivityTypes(familyId));
     data.put("assetsVersion", assetsVersion);
     data.put("features", features());
     return data;

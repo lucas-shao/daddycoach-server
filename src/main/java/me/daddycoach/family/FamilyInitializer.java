@@ -68,26 +68,29 @@ public class FamilyInitializer implements ApplicationRunner {
       presets.add(new Preset("math", "数学", "learning", "math", "learning", null, false, null, null));
       presets.add(new Preset("english", "英文", "learning", "english", "learning", null, false, null, null));
     }
+    int order = 0;
     for (Preset p : presets) {
       Integer exists = jdbc.queryForObject(
           "SELECT COUNT(*) FROM activity_type WHERE family_id = ? AND code = ? AND is_preset = true",
           Integer.class, familyId, p.code);
       if (exists != null && exists > 0) {
+        order++;
         continue;
       }
       Integer sameName = jdbc.queryForObject(
           "SELECT COUNT(*) FROM activity_type WHERE family_id = ? AND is_active = true AND lower(name) = lower(?)",
           Integer.class, familyId, p.name);
       if (sameName != null && sameName > 0) {
+        order++;
         continue;
       }
       jdbc.update(
           """
           INSERT INTO activity_type
-            (id, family_id, code, name, category, icon_key, metric_type, unit, pb_enabled, soft_limit, hard_limit, is_preset, is_active)
-          VALUES (?,?,?,?,?,?,?,?,?,?,?, true, true)
+            (id, family_id, code, name, category, icon_key, metric_type, unit, pb_enabled, soft_limit, hard_limit, is_preset, is_active, sort_order)
+          VALUES (?,?,?,?,?,?,?,?,?,?,?, true, true, ?)
           """,
-          Ulids.next(), familyId, p.code, p.name, p.category, p.icon, p.metric, p.unit, p.pb, p.soft, p.hard);
+          Ulids.next(), familyId, p.code, p.name, p.category, p.icon, p.metric, p.unit, p.pb, p.soft, p.hard, order++);
     }
   }
 

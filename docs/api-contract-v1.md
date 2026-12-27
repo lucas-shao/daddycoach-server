@@ -94,7 +94,7 @@
 | 404 | `FEATURE_DISABLED` | 学习功能默认关闭，旧数学/英文/识题/挑战/学习详情接口不可用 |
 | 409 | `VERSION_CONFLICT` | 版本冲突，`data.currentVersion` 返回当前版本，`data.serverBusinessDate` 返回服务端业务日，`data.current` 返回当前资源快照（留言冲突时供并列核对） |
 | 409 | `IDEMPOTENCY_CONFLICT` | 同一幂等键携带不同业务内容 |
-| 409 | `STATE_CONFLICT` | 学习阶段、换取次数、锁定状态等业务冲突 |
+| 409 | `STATE_CONFLICT` | 学习阶段、换取次数、锁定状态等业务冲突；活动项目同名、已有记录时改记录方式/单位、PATCH 停用未确认移除未来安排 |
 | 409 | `DATE_ROLLED_OVER` | 跨日：留言目标日晚于明天、历史日期尝试写入新音频、删除/上传音频的目标日不是今天或明天，或昨日说明不可改 |
 | 409 | `SCOPE_CHANGED` | 提交说明时未完成范围因并发完成或换取变化 |
 | 409 | `DEVICE_ALREADY_BOUND` | 已有一台有效学习设备 |
@@ -422,8 +422,9 @@ CREATE TABLE activity_type (
   pb_enabled  BOOLEAN NOT NULL,
   soft_limit  INT,
   hard_limit  INT,
-  is_preset   BOOLEAN NOT NULL DEFAULT false,
-  is_active   BOOLEAN NOT NULL DEFAULT true,
+  is_preset   BOOLEAN NOT NULL DEFAULT false, -- 仅表示初始内置来源；预设与自定义均可编辑、软删除
+  is_active   BOOLEAN NOT NULL DEFAULT true, -- false 表示软删除，历史记录仍保留原 name / icon / unit
+  sort_order  INT NOT NULL DEFAULT 0,
   version     INT NOT NULL DEFAULT 1,
   created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
   updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
@@ -994,11 +995,12 @@ H5 读取爸爸头像配置，不通过场景或顺序推断：
   "dadPhotos": [ { "id": "01J...", "mediaId": "01J...", "scene": "pb_celebration", "expression": "thumbs_up", "displayOrder": 1 } ],
   "encouragementClipsByScene": { "daily_greeting": ["01J..."], "pb": ["01J...", "01J..."], "checkin": ["01J..."] },
   "activityTypesVersion": 5,
+  "activityTypes": [ { "id": "01J...", "code": "rope", "name": "跳绳", "category": "sport", "iconKey": "rope", "metricType": "count", "unit": "个", "pbEnabled": true, "softLimit": 1000, "hardLimit": 99999, "isPreset": true, "isActive": true, "sortOrder": 2, "version": 1 } ],
   "assetsVersion": 7,
   "features": { "whisperDeployed": false, "dadNoteTranscriptionAvailable": false }
 }
 ```
-缺少爸爸照片时 `dadAvatar` 为 `null`，客户端使用默认家庭头像；缺少预录素材时跳过对应语音。
+缺少爸爸照片时 `dadAvatar` 为 `null`，客户端使用默认家庭头像；缺少预录素材时跳过对应语音。`activityTypes` 只返回当前启用（未软删除）的项目，供「我的项目」、周计划可选池和「记一下」使用；已删除项目不会出现在该列表。
 
 #### POST `/family/parent-verification` — D（**技术补充**）
 请求：`{ "passphrase": "..." }`；响应：`{ "parentVerificationToken": "...", "expiresAt": "2026-12-24T22:10:00+08:00" }`。
@@ -1053,8 +1055,8 @@ PUT 需带 `version`；二次提醒开启时必须晚于首次。
   },
   "plan": {
     "state": "planned",
-    "mandatory": [ { "planItemId": "01J...", "activityTypeId": "01J...", "code": "piano", "name": "钢琴", "status": "completed", "explained": false, "completedLater": false } ],
-    "optional":  [ { "planItemId": "01J...", "activityTypeId": "01J...", "code": "rope", "name": "跳绳", "status": "completed", "explained": true, "completedLater": true } ]
+    "mandatory": [ { "planItemId": "01J...", "activityTypeId": "01J...", "code": "piano", "name": "钢琴", "iconKey": "piano", "unit": "分钟", "status": "completed", "explained": false, "completedLater": false } ],
+    "optional":  [ { "planItemId": "01J...", "activityTypeId": "01J...", "code": "rope", "name": "跳绳", "iconKey": "rope", "unit": "个", "status": "completed", "explained": true, "completedLater": true } ]
   },
   "checkIn": { "status": "completed", "plannedCount": 3, "completedCount": 3, "checkedInAt": "2026-12-23T19:46:00+08:00", "streakDays": 5, "version": 6 },
   "optionalAssignment": { "id": "01J...", "assignedItemIds": ["01J..."], "startedItemIds": [], "swapRemaining": 0, "swapUsed": true, "locked": true, "version": 3, "replacementHistory": [ { "fromItemId": "01J...", "toItemId": "01J...", "at": "2026-12-23T18:35:00+08:00" } ] },
@@ -1068,6 +1070,7 @@ PUT 需带 `version`；二次提醒开启时必须晚于首次。
 - `latestDadTextNote` 为跨日期最新一条文字留言：`revoked_at IS NULL`、`content` trim 后非空、`target_date` ≤ 服务端今天；按 `published_at DESC, created_at DESC, id DESC` 选取，不用 `updated_at`。没有符合条件的留言时为 `null`。字段至少包含 `id`、`targetDate`、`content`、`savedAt`、`version`，并与其它留言视图一样返回 `savedAt`。
 - `savedAt` 取最近一次内容保存时间 `published_at`，ISO 8601 且带 `+08:00`；新建或修改时更新，已读 / 已播放不改变。
 - 首页不等待 Codex：问候只读缓存或精选库。
+- 计划项附带 `iconKey`、`unit`。若项目后来被软删除，历史日期（今天之前）仍返回该项目真实 `name`、`iconKey`、`unit`；今天尚未完成且项目已删除的安排不再展示。
 
 #### GET `/greetings/today` — D
 返回与首页一致的当日问候，附未来 7 天已备好的问候供预取：
@@ -1111,15 +1114,36 @@ PUT 需带 `version`；二次提醒开启时必须晚于首次。
 ```
 
 #### GET `/activity-types` — D / F
+默认只返回 `isActive = true` 的项目，按 `sortOrder`、`createdAt` 排序。预设与自定义不再区分编辑权限；`isPreset` 仅表示初始内置来源，客户端不得据此禁用编辑或删除。
 ```json
-{ "items": [ { "id": "01J...", "code": "rope", "name": "跳绳", "category": "sport", "iconKey": "rope", "metricType": "count", "unit": "个", "pbEnabled": true, "softLimit": 1000, "hardLimit": 99999, "isPreset": true, "isActive": true, "version": 1 } ] }
+{ "items": [ { "id": "01J...", "code": "rope", "name": "跳绳", "category": "sport", "iconKey": "rope", "metricType": "count", "unit": "个", "pbEnabled": true, "softLimit": 1000, "hardLimit": 99999, "isPreset": true, "isActive": true, "sortOrder": 2, "version": 1 } ] }
 ```
 
 #### POST `/activity-types` — D
-`{ "name": "书法", "iconKey": "brush", "metricType": "minutes", "unit": "分钟" }`。名称 1–12 字符去首尾空格，同名提示复用（409）；不得与数学/英文同名；最多 12 个启用的自定义项目。
+`{ "name": "书法", "iconKey": "brush", "metricType": "minutes", "unit": "分钟" }`。名称 1–12 字符去首尾空格，同名提示复用（409 `STATE_CONFLICT`）；不得与数学/英文同名；最多 12 个启用的自定义项目。新建项目 `code = custom`、`isPreset = false`，`sortOrder` 追加到当前末尾。
 
 #### PATCH `/activity-types/{id}` — D
-修改名称、图标或启停 `{ "version": 1, "name": "...", "isActive": false, "removeFutureItems": true }`。已有记录的项目不可改度量单位（409）。停用时未来未完成安排需 `removeFutureItems: true` 确认。
+修改名称、图标、排序、记录方式、单位或启停。预设项目（钢琴、跳绳、舞蹈、英语、阅读等）与自定义项目使用同一套规则，不因 `isPreset` 拒绝。
+```json
+{ "version": 1, "name": "钢琴课", "iconKey": "piano-gold", "sortOrder": 1, "metricType": "minutes", "unit": "分钟", "isActive": false, "removeFutureItems": true }
+```
+- 必须携带当前 `version`，否则 `409 VERSION_CONFLICT`。
+- 名称 1–12 字素；与其他启用项目同名返回 `409 STATE_CONFLICT`。
+- 若该项目已有未删除的活动记录，禁止修改 `metricType` 或 `unit`，返回 `409 STATE_CONFLICT`，`message` 为「已有记录的项目不能修改记录方式或单位」。
+- `PATCH` 将 `isActive` 设为 `false` 仍兼容旧客户端：必须同时传 `removeFutureItems: true`，否则 `409 STATE_CONFLICT` 且 `data.requiresConfirm = true`。
+- 响应为更新后的项目对象，字段同 GET 列表项。
+
+#### PUT `/activity-types/{id}` — D
+与 `PATCH /activity-types/{id}` 相同的部分更新语义，便于客户端用 PUT 保存编辑结果。请求/响应字段与错误码同 PATCH。
+
+#### DELETE `/activity-types/{id}?version=` — D
+软删除任意项目，包括初始预设。将 `is_active` 置为 `false`，不物理删除行，因此历史打卡、活动记录、PB 和日报仍能读到原来的 `name`、`iconKey`、`unit`。
+- 成功 `200`，`data` 为删除后的项目快照（`isActive: false`）。
+- 可选查询参数 `version`：传入且与当前版本不一致时 `409 VERSION_CONFLICT`。
+- 重复删除同一已软删除项目：幂等返回 `200` 与当前快照，不升版本。
+- 项目不存在或不属于本家庭：`404 NOT_FOUND`。
+- 删除时自动把今天及以后尚未完成的周计划项标为 `removed`，未来未生成完成记录的日期不再展示该项目；昨天及更早的已生成计划项和活动记录保持不变。
+- 已软删除项目不能再被 `POST /activity-records` 选用，返回 `422 VALIDATION_FAILED`「该项目当前不可用」。
 
 #### GET `/check-ins?month={month}` — D / F
 ```json
@@ -1130,7 +1154,7 @@ PUT 需带 `version`；二次提醒开启时必须晚于首次。
 日历不返回说明原文。
 
 #### GET `/check-ins/{date}` — D / F
-每日详情：当日计划（分列必打卡与实际分配的今日选择）、完成时间、活动成绩、PB、学习摘要、今日挑战、爸爸留言（按目标日归档，B1 规则）、已说明及后来完成标记。
+每日详情：当日计划（分列必打卡与实际分配的今日选择）、完成时间、活动成绩、PB、学习摘要、今日挑战、爸爸留言（按目标日归档，B1 规则）、已说明及后来完成标记。计划项与 `activities` 均返回项目 `name`、`iconKey`、`unit`；项目软删除后，历史日期仍返回真实名称和图标，不会留空或回退成「加练」。
 ```json
 {
   "businessDate": "2026-12-22",
@@ -1171,7 +1195,7 @@ PUT 需带 `version`；二次提醒开启时必须晚于首次。
 `pbOutcome`：`baseline`（首次，不弹彩蛋）/ `breakthrough` / `tied` / `normal` / `not_applicable`。
 
 #### GET `/activity-records?activityTypeId=&from=&to=&limit=&cursor=` — D / F
-默认最近 30 天，同日多次分别列出。每项含 `isBreakthrough`、`completedAt`、`version`。
+默认最近 30 天，同日多次分别列出。每项含 `activityTypeId`、`name`、`iconKey`、`unit`、`value`、`isBreakthrough`、`completedAt`、`version`、`source`。即使对应项目已被软删除，仍返回该项目当前保存的真实 `name`、`iconKey`、`unit`，不会留空或回退成「加练」。
 
 #### PATCH `/activity-records/{id}` — D
 `{ "version": 1, "value": 120, "outlierConfirmToken": null }`。只允许更正成绩，类型、单位、日期不变。响应同创建（不含新庆祝），并重算 PB、突破标记、当日计划、今日选择、打卡与连续天数。
@@ -1181,9 +1205,10 @@ PUT 需带 `version`；二次提醒开启时必须晚于首次。
 
 #### GET `/personal-bests` — D / F
 ```json
-{ "items": [ { "activityTypeId": "01J...", "name": "跳绳", "unit": "个", "bestValue": 128, "achievedAt": "2026-12-23T18:46:00+08:00", "recordId": "01J...", "recentEvents": [ { "newValue": 128, "previousValue": 120, "delta": 8, "achievedAt": "2026-12-23T18:46:00+08:00" } ] },
-             { "activityTypeId": "01J...", "name": "颠球", "bestValue": null } ] }
+{ "items": [ { "activityTypeId": "01J...", "name": "跳绳", "iconKey": "rope", "unit": "个", "isActive": true, "bestValue": 128, "achievedAt": "2026-12-23T18:46:00+08:00", "recordId": "01J...", "recentEvents": [ { "newValue": 128, "previousValue": 120, "delta": 8, "achievedAt": "2026-12-23T18:46:00+08:00" } ] },
+             { "activityTypeId": "01J...", "name": "颠球", "iconKey": "juggling", "unit": "个", "isActive": true, "bestValue": null } ] }
 ```
+已软删除但仍有个人最好成绩的项目继续返回真实 `name`、`iconKey`、`unit`，并带 `isActive: false`。
 
 #### GET `/personal-bests/{typeId}/events` — D / F
 历史突破序列（最新在前）。
@@ -1407,7 +1432,7 @@ AI 不可用时 `status: "failed"`，`ai: { "status": "degraded", "reason": "AI_
   "tomorrow": "2026-12-25",
   "checkInSummary": { "status": "completed", "checkedInAt": "2026-12-23T19:46:00+08:00", "streakDays": 5, "plannedCount": 3, "completedCount": 3 },
   "weeklyPlanSummary": { "weekStart": "2026-12-21", "completedToDate": 8, "plannedToDate": 9, "days": [] },
-  "activitySummary": [ { "name": "跳绳", "value": 128, "unit": "个", "isBreakthrough": true, "delta": 8 } ],
+  "activitySummary": [ { "name": "跳绳", "iconKey": "rope", "value": 128, "unit": "个", "isBreakthrough": true, "delta": 8 } ],
   "pbEvents": [],
   "optionalAssignmentSummary": { "assigned": ["跳绳"], "swapped": true, "completed": 1 },
   "incompleteReasons": [ { "id": "01J...", "items": ["跳绳"], "createdAt": "2026-12-23T18:40:00+08:00", "transcript": "今天下课晚了，可能来不及跳绳。", "reasonTag": null, "hasVoice": true, "durationSec": 5, "completedLater": true, "contentDeleted": false } ],
@@ -1670,7 +1695,7 @@ codex exec --skip-git-repo-check --ephemeral --sandbox read-only \
 | 模块 | 端点数 | 阶段 |
 |---|---|---|
 | 家庭与设备 / 鉴权 | 16 | P1 |
-| 首页、问候、周计划、项目、打卡 | 12 | P1 |
+| 首页、问候、周计划、项目、打卡 | 14 | P1 |
 | 活动记录与 PB | 7 | P2 |
 | 今日选择与今日挑战 / 错题 | 8 | P5 |
 | 识别与数学 | 13 | P3–P4 |
