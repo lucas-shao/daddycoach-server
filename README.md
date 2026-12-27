@@ -36,7 +36,7 @@ bash deploy/local/seed.sh
 bash deploy/local/down.sh
 ```
 
-脚本回归：`bash deploy/local/test-scripts.sh`。
+脚本回归：`bash deploy/local/test-scripts.sh`。生产部署准备见 [`deploy/prod/README.md`](deploy/prod/README.md)，脚本回归：`bash deploy/prod/test-scripts.sh`。
 
 合并后清理问候/日报缓存中的旧学科措辞：重启服务以应用 Flyway V12，或在暂停写入后执行 `DADDYCOACH_R4_P2_CLEANUP_CONFIRM=yes bash deploy/local/r4-p2-cache-cleanup.sh`。只读复核：`bash deploy/local/r4-p2-cache-verify.sh`。
 
