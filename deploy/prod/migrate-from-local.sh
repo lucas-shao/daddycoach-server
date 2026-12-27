@@ -429,7 +429,8 @@ for item in manifest["files"]:
     )
 
 for voice in manifest["voices"]:
-    # Keep placeholder slots (version <> 3). Attach or insert the real version=3 clip for the scene.
+    # Keep placeholder slots (version <> 3). Upsert each real clip by exported id + family.
+    # A scene may contain multiple version=3 clips (for example 3 checkin + 3 pb).
     print(
         """
 DO $$
@@ -438,16 +439,15 @@ DECLARE
 BEGIN
   SELECT id INTO existing_id
   FROM dad_voice_clip
-  WHERE family_id = {family} AND scene = {scene} AND version = 3
-  ORDER BY updated_at DESC
+  WHERE id = {id} AND family_id = {family}
   LIMIT 1;
   IF existing_id IS NULL THEN
     INSERT INTO dad_voice_clip (id, family_id, media_id, scene, duration_ms, source, transcript, is_active, version)
     VALUES ({id}, {family}, {media}, {scene}, {duration}, 'recorded', {transcript}, true, 3);
   ELSE
     UPDATE dad_voice_clip
-    SET media_id = {media}, duration_ms = {duration}, transcript = {transcript}, is_active = true, version = 3, updated_at = now()
-    WHERE id = existing_id;
+    SET media_id = {media}, scene = {scene}, duration_ms = {duration}, transcript = {transcript}, is_active = true, version = 3, updated_at = now()
+    WHERE id = existing_id AND family_id = {family};
   END IF;
 END $$;
 """.format(
