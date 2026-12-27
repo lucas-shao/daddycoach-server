@@ -88,7 +88,7 @@ public class DeviceService {
   public Map<String, Object> list(AuthPrincipal principal) {
     AuthService.requireDad(principal);
     List<Map<String, Object>> items = jdbc.query(
-        "SELECT id, device_name, bound_at, last_seen_at, revoked_at FROM device_binding WHERE family_id = ? ORDER BY bound_at DESC",
+        "SELECT id, device_name, bound_at, last_seen_at, revoked_at FROM device_binding WHERE family_id = ? AND revoked_at IS NULL ORDER BY bound_at DESC",
         (rs, i) -> {
           Map<String, Object> m = new LinkedHashMap<>();
           m.put("id", rs.getString("id"));

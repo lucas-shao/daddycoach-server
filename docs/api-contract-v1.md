@@ -980,6 +980,7 @@ H5 读取爸爸头像配置，不通过场景或顺序推断：
 `dadAvatar` 为 `null` 时 H5 使用默认头像。iPad 通过 `PATCH /family/settings` 修改后 `settingsVersion` 递增，H5 在下次刷新日报时重新读取。
 
 #### GET `/devices` — F（**技术补充**，H02 设备列表）
+仅返回当前家庭未撤销的活跃学习设备（`revoked_at IS NULL`），按 `bound_at` 降序。已撤销设备不会出现在列表中。字段结构保持不变；未撤销设备的 `revokedAt` 为 `null`。
 ```json
 { "items": [ { "id": "01J...", "deviceName": "iPad", "boundAt": "2026-12-24T20:00:00+08:00", "lastSeenAt": "2026-12-24T21:10:00+08:00", "revokedAt": null } ] }
 ```
