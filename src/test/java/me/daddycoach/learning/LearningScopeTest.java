@@ -38,4 +38,16 @@ class LearningScopeTest {
     assertTrue(scope.isLearningType(Map.of(
         "code", "math", "name", "数学", "category", "learning", "metric_type", "learning")));
   }
+
+  @Test
+  void activeListsHideInactiveTypesWhileHistoricalPlanSqlKeepsThem() {
+    me.daddycoach.config.DaddyCoachProperties props = new me.daddycoach.config.DaddyCoachProperties();
+    LearningScope scope = new LearningScope(props, null);
+    assertTrue(scope.visibleTypeSql("t").contains("is_active = true"));
+    assertFalse(scope.historicalTypeSql("t").contains("is_active"));
+    assertFalse(scope.visiblePlanItemSql("i", "t").contains("is_active"));
+    assertTrue(scope.currentPlanItemSql("i", "t").contains("is_active = true"));
+    assertTrue(scope.planItemSqlForDate("i", "t", true).equals(scope.visiblePlanItemSql("i", "t")));
+    assertTrue(scope.planItemSqlForDate("i", "t", false).equals(scope.currentPlanItemSql("i", "t")));
+  }
 }

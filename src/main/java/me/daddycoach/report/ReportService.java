@@ -188,7 +188,7 @@ public class ReportService {
   private List<Map<String, Object>> activities(String childId, LocalDate date) {
     return jdbc.query(
         """
-        SELECT r.*, t.name FROM activity_record r
+        SELECT r.*, t.name, t.icon_key, t.unit AS type_unit FROM activity_record r
         JOIN activity_type t ON t.id = r.activity_type_id
         WHERE r.child_id = ? AND r.business_date = ? AND r.deleted_at IS NULL
         """ + (learningScope.disabled()
@@ -199,8 +199,10 @@ public class ReportService {
         (rs, i) -> {
           Map<String, Object> m = new LinkedHashMap<>();
           m.put("name", rs.getString("name"));
+          m.put("iconKey", rs.getString("icon_key"));
           m.put("value", rs.getObject("value"));
-          m.put("unit", rs.getString("unit"));
+          String unit = rs.getString("unit");
+          m.put("unit", unit == null ? rs.getString("type_unit") : unit);
           m.put("isBreakthrough", rs.getBoolean("is_breakthrough"));
           m.put("completedAt", Times.format(rs.getTimestamp("completed_at").toInstant()));
           if (rs.getBoolean("is_breakthrough")) {
@@ -216,7 +218,7 @@ public class ReportService {
   private List<Map<String, Object>> pbEvents(String childId, LocalDate date) {
     return jdbc.query(
         """
-        SELECT e.*, t.name FROM personal_best_event e
+        SELECT e.*, t.name, t.icon_key, t.unit FROM personal_best_event e
         JOIN activity_record r ON r.id = e.record_id
         JOIN activity_type t ON t.id = r.activity_type_id
         WHERE e.child_id = ? AND e.valid = true AND r.business_date = ?
@@ -225,12 +227,17 @@ public class ReportService {
             : "") + """
         ORDER BY e.achieved_at
         """,
-        (rs, i) -> Map.of(
-            "name", rs.getString("name"),
-            "previousValue", rs.getInt("previous_value"),
-            "newValue", rs.getInt("new_value"),
-            "delta", rs.getInt("delta"),
-            "achievedAt", Times.format(rs.getTimestamp("achieved_at").toInstant())),
+        (rs, i) -> {
+          Map<String, Object> event = new LinkedHashMap<>();
+          event.put("name", rs.getString("name"));
+          event.put("iconKey", rs.getString("icon_key"));
+          event.put("unit", rs.getString("unit"));
+          event.put("previousValue", rs.getInt("previous_value"));
+          event.put("newValue", rs.getInt("new_value"));
+          event.put("delta", rs.getInt("delta"));
+          event.put("achievedAt", Times.format(rs.getTimestamp("achieved_at").toInstant()));
+          return event;
+        },
         childId, java.sql.Date.valueOf(date));
   }
 

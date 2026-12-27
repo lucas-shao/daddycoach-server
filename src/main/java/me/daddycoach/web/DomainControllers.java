@@ -87,6 +87,16 @@ public class DomainControllers {
     return ApiResponse.ok(planService.patchActivityType(AuthContext.require(), id, body), RequestIds.current());
   }
 
+  @PutMapping("/activity-types/{id}")
+  public ApiResponse<Map<String, Object>> putType(@PathVariable String id, @RequestBody Map<String, Object> body) {
+    return ApiResponse.ok(planService.putActivityType(AuthContext.require(), id, body), RequestIds.current());
+  }
+
+  @DeleteMapping("/activity-types/{id}")
+  public ApiResponse<Map<String, Object>> deleteType(@PathVariable String id, @RequestParam(required = false) Integer version) {
+    return ApiResponse.ok(planService.deleteActivityType(AuthContext.require(), id, version), RequestIds.current());
+  }
+
   @GetMapping("/check-ins")
   public ApiResponse<Map<String, Object>> month(@RequestParam String month) {
     return ApiResponse.ok(checkInService.month(AuthContext.require(), month), RequestIds.current());
