@@ -111,7 +111,7 @@ public class ActivityService {
     LocalDate toDate = to == null ? today : LocalDate.parse(to);
     int lim = limit == null ? 20 : Math.min(limit, 100);
     StringBuilder sql = new StringBuilder("""
-        SELECT r.*, t.name, t.icon_key, t.unit AS type_unit FROM activity_record r
+        SELECT r.*, t.name, t.icon_key, t.unit AS type_unit, t.metric_type FROM activity_record r
         JOIN activity_type t ON t.id = r.activity_type_id
         WHERE r.child_id = ? AND r.deleted_at IS NULL AND r.business_date BETWEEN ? AND ?
         """);
@@ -193,26 +193,50 @@ public class ActivityService {
               ORDER BY t.sort_order, t.created_at, t.id
               """,
         principal.familyId(), principal.childId());
+    Map<String, Map<String, Object>> pbByType = new LinkedHashMap<>();
+    for (Map<String, Object> pb : jdbc.queryForList(
+        "SELECT * FROM personal_best WHERE child_id = ?", principal.childId())) {
+      pbByType.put(String.valueOf(pb.get("activity_type_id")), pb);
+    }
+    Map<String, List<Map<String, Object>>> eventsByType = new LinkedHashMap<>();
+    jdbc.query(
+        """
+        SELECT r.activity_type_id, e.new_value, e.previous_value, e.delta, e.achieved_at
+        FROM personal_best_event e
+        JOIN activity_record r ON r.id = e.record_id
+        WHERE e.child_id = ? AND e.valid = true
+        ORDER BY e.achieved_at DESC, e.id DESC
+        """,
+        rs -> {
+          String typeId = rs.getString("activity_type_id");
+          List<Map<String, Object>> events = eventsByType.computeIfAbsent(typeId, ignored -> new ArrayList<>());
+          if (events.size() >= 5) {
+            return;
+          }
+          Map<String, Object> event = new LinkedHashMap<>();
+          event.put("newValue", rs.getInt("new_value"));
+          event.put("previousValue", rs.getInt("previous_value"));
+          event.put("delta", rs.getInt("delta"));
+          event.put("achievedAt", Times.format(rs.getTimestamp("achieved_at").toInstant()));
+          events.add(event);
+        },
+        principal.childId());
     List<Map<String, Object>> items = new ArrayList<>();
     for (Map<String, Object> type : types) {
-      List<Map<String, Object>> pb = jdbc.queryForList(
-          "SELECT * FROM personal_best WHERE child_id = ? AND activity_type_id = ?",
-          principal.childId(), type.get("id"));
+      Map<String, Object> pb = pbByType.get(String.valueOf(type.get("id")));
       Map<String, Object> item = new LinkedHashMap<>();
       item.put("activityTypeId", type.get("id"));
       item.put("name", type.get("name"));
       item.put("iconKey", type.get("icon_key"));
       item.put("unit", type.get("unit"));
       item.put("isActive", type.get("is_active"));
-      if (pb.isEmpty()) {
+      if (pb == null) {
         item.put("bestValue", null);
       } else {
-        item.put("bestValue", pb.getFirst().get("best_value"));
-        item.put("achievedAt", Times.format(((java.sql.Timestamp) pb.getFirst().get("achieved_at")).toInstant()));
-        item.put("recordId", pb.getFirst().get("record_id"));
-        item.put("recentEvents", jdbc.queryForList(
-            "SELECT new_value AS \"newValue\", previous_value AS \"previousValue\", delta, achieved_at FROM personal_best_event WHERE child_id = ? AND valid = true ORDER BY achieved_at DESC LIMIT 5",
-            principal.childId()));
+        item.put("bestValue", pb.get("best_value"));
+        item.put("achievedAt", Times.format(((java.sql.Timestamp) pb.get("achieved_at")).toInstant()));
+        item.put("recordId", pb.get("record_id"));
+        item.put("recentEvents", eventsByType.getOrDefault(String.valueOf(type.get("id")), List.of()));
       }
       items.add(item);
     }
@@ -484,6 +508,8 @@ public class ActivityService {
     m.put("isBreakthrough", rs.getBoolean("is_breakthrough"));
     m.put("version", rs.getInt("version"));
     m.put("source", rs.getString("source"));
+    m.put("planItemId", rs.getString("plan_item_id"));
+    m.put("metricType", rs.getString("metric_type"));
     return m;
   }
 
