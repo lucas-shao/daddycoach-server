@@ -8,6 +8,7 @@ import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
+import java.nio.file.attribute.FileTime;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.LocalDate;
@@ -41,13 +42,16 @@ public class MediaService {
   private final DaddyCoachProperties props;
   private final Clock clock;
   private final AudioTranscoder audioTranscoder;
+  private final DadPhotoVariantService dadPhotoVariantService;
   private final ConcurrentHashMap<String, Object> mediaLocks = new ConcurrentHashMap<>();
 
-  public MediaService(JdbcTemplate jdbc, DaddyCoachProperties props, Clock clock, AudioTranscoder audioTranscoder) {
+  public MediaService(JdbcTemplate jdbc, DaddyCoachProperties props, Clock clock, AudioTranscoder audioTranscoder,
+                      DadPhotoVariantService dadPhotoVariantService) {
     this.jdbc = jdbc;
     this.props = props;
     this.clock = clock;
     this.audioTranscoder = audioTranscoder;
+    this.dadPhotoVariantService = dadPhotoVariantService;
   }
 
   @Transactional
@@ -136,7 +140,8 @@ public class MediaService {
     Map<String, Object> media = load(id);
     assertAccessible(principal, media);
     media = ensurePlayableAudio(id);
-    Instant expires = clock.instant().plus(props.getPlaybackTtlMinutes(), ChronoUnit.MINUTES);
+    Instant expires = PlaybackTickets.quantizedExpiry(
+        clock.instant(), props.getPlaybackBucketSeconds(), props.getPlaybackTtlMinutes());
     String ticket = sign(id, principal.principalId(), principal.kind().name(), expires);
     String url = props.playbackUrl(id, ticket);
     Map<String, Object> data = new LinkedHashMap<>();
@@ -160,18 +165,29 @@ public class MediaService {
     }
     assertAccessible(effective, media);
     media = ensurePlayableAudio(id);
-    Path path = storagePath((String) media.get("storage_key"));
-    if (!Files.exists(path)) {
+    Path original = storagePath((String) media.get("storage_key"));
+    if (!Files.exists(original)) {
+      throw ApiException.notFound();
+    }
+    DadPhotoVariantService.ServedMedia served = dadPhotoVariantService.resolve(media, original, request);
+    Path path = served.path();
+    if (path == null || !Files.exists(path)) {
       throw ApiException.notFound();
     }
     try {
       long size = Files.size(path);
       String range = request.getHeader("Range");
-      String mediaType = String.valueOf(media.get("media_type"));
+      String mediaType = served.contentType();
+      boolean immutable = isImmutableDadAsset(media);
       response.setHeader("Accept-Ranges", "bytes");
-      response.setHeader("Cache-Control", "private, no-store");
+      applyCacheHeaders(response, media, served, path, size, immutable);
       response.setHeader("Content-Type", mediaType);
       response.setContentType(mediaType);
+      if (immutable && matchesEtag(request.getHeader("If-None-Match"), response.getHeader("ETag"))) {
+        response.setStatus(304);
+        response.setHeader("Content-Length", "0");
+        return;
+      }
       long start = 0;
       long end = size - 1;
       if (range != null && range.startsWith("bytes=")) {
@@ -212,8 +228,65 @@ public class MediaService {
     } catch (ApiException e) {
       throw e;
     } catch (Exception e) {
+      if (ClientDisconnects.isClientAbort(e) || response.isCommitted()) {
+        log.debug("Client disconnected while streaming mediaId={}", id);
+        return;
+      }
       throw new ApiException(HttpStatus.INTERNAL_SERVER_ERROR, "INTERNAL_ERROR", "读取媒体失败");
     }
+  }
+
+  static boolean isImmutableDadAsset(Map<String, Object> media) {
+    if (media == null) {
+      return false;
+    }
+    String purpose = String.valueOf(media.get("purpose"));
+    return "DAD_PHOTO".equals(purpose) || "DAD_VOICE_CLIP".equals(purpose);
+  }
+
+  private void applyCacheHeaders(HttpServletResponse response, Map<String, Object> media,
+                                 DadPhotoVariantService.ServedMedia served, Path path, long size,
+                                 boolean immutable) throws Exception {
+    if (!immutable) {
+      response.setHeader("Cache-Control", "private, no-store");
+      return;
+    }
+    response.setHeader("Cache-Control", "private, max-age=86400");
+    FileTime mtime = Files.getLastModifiedTime(path);
+    String etag = strongEtag(String.valueOf(media.get("id")), served.variantKey(), size, mtime.toMillis());
+    response.setHeader("ETag", etag);
+    if ("DAD_PHOTO".equals(String.valueOf(media.get("purpose")))) {
+      response.setHeader("Vary", "Accept");
+    }
+  }
+
+  static String strongEtag(String mediaId, String variantKey, long size, long mtimeMillis) {
+    return "\"" + mediaId + "-" + variantKey + "-" + size + "-" + mtimeMillis + "\"";
+  }
+
+  static boolean matchesEtag(String ifNoneMatch, String etag) {
+    if (ifNoneMatch == null || ifNoneMatch.isBlank() || etag == null || etag.isBlank()) {
+      return false;
+    }
+    String expected = normalizeEtag(etag);
+    for (String part : ifNoneMatch.split(",")) {
+      String candidate = part.trim();
+      if ("*".equals(candidate) || expected.equals(normalizeEtag(candidate))) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  private static String normalizeEtag(String value) {
+    String trimmed = value.trim();
+    if (trimmed.regionMatches(true, 0, "W/", 0, 2)) {
+      trimmed = trimmed.substring(2).trim();
+    }
+    if (trimmed.length() >= 2 && trimmed.startsWith("\"") && trimmed.endsWith("\"")) {
+      trimmed = trimmed.substring(1, trimmed.length() - 1);
+    }
+    return trimmed;
   }
 
   public Map<String, Object> load(String id) {
@@ -230,6 +303,7 @@ public class MediaService {
       Files.deleteIfExists(storagePath((String) media.get("storage_key")));
     } catch (Exception ignored) {
     }
+    dadPhotoVariantService.deleteVariants(id);
   }
 
   public Path storagePath(String storageKey) {

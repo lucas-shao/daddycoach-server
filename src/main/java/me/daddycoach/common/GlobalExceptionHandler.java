@@ -2,11 +2,13 @@ package me.daddycoach.common;
 
 import jakarta.servlet.http.HttpServletResponse;
 import java.util.List;
+import me.daddycoach.media.ClientDisconnects;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.converter.HttpMessageNotReadableException;
+import org.springframework.http.converter.HttpMessageNotWritableException;
 import org.springframework.web.HttpMediaTypeNotSupportedException;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.MissingServletRequestParameterException;
@@ -21,7 +23,11 @@ public class GlobalExceptionHandler {
   private static final Logger log = LoggerFactory.getLogger(GlobalExceptionHandler.class);
 
   @ExceptionHandler(ApiException.class)
-  public ResponseEntity<ApiResponse<Object>> handleApi(ApiException ex, HttpServletResponse response) {
+  public ResponseEntity<?> handleApi(ApiException ex, HttpServletResponse response) {
+    if (response.isCommitted() || ClientDisconnects.isClientAbort(ex)) {
+      log.debug("Skipping error body for committed/aborted response requestId={}", RequestIds.current());
+      return ResponseEntity.status(ex.getStatus()).build();
+    }
     if (ex.getRetryAfterSeconds() != null) {
       response.setHeader("Retry-After", String.valueOf(ex.getRetryAfterSeconds()));
     }
@@ -66,10 +72,37 @@ public class GlobalExceptionHandler {
         .body(ApiResponse.fail("NOT_FOUND", "记录不存在或已删除，请刷新列表", null, RequestIds.current(), null));
   }
 
-  @ExceptionHandler(Exception.class)
-  public ResponseEntity<ApiResponse<Object>> handleOther(Exception ex) {
+  @ExceptionHandler({HttpMessageNotWritableException.class})
+  public ResponseEntity<?> handleNotWritable(HttpMessageNotWritableException ex, HttpServletResponse response) {
+    if (response.isCommitted() || ClientDisconnects.isClientAbort(ex) || presetBinaryContent(response)) {
+      log.debug("Quiet media write failure requestId={}: {}", RequestIds.current(), ex.getMessage());
+      return ResponseEntity.status(response.getStatus() == 0 ? 200 : response.getStatus()).build();
+    }
     log.error("Unhandled error requestId={}", RequestIds.current(), ex);
     return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR)
         .body(ApiResponse.fail("INTERNAL_ERROR", "服务暂时出了点问题，请稍后再试", null, RequestIds.current(), null));
+  }
+
+  @ExceptionHandler(Exception.class)
+  public ResponseEntity<?> handleOther(Exception ex, HttpServletResponse response) {
+    if (ClientDisconnects.isClientAbort(ex) || (response != null && response.isCommitted())) {
+      log.debug("Client disconnected requestId={}: {}", RequestIds.current(), ex.toString());
+      return ResponseEntity.status(response != null && response.getStatus() > 0 ? response.getStatus() : 200).build();
+    }
+    log.error("Unhandled error requestId={}", RequestIds.current(), ex);
+    return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR)
+        .body(ApiResponse.fail("INTERNAL_ERROR", "服务暂时出了点问题，请稍后再试", null, RequestIds.current(), null));
+  }
+
+  private static boolean presetBinaryContent(HttpServletResponse response) {
+    if (response == null) {
+      return false;
+    }
+    String type = response.getContentType();
+    if (type == null) {
+      return false;
+    }
+    String lower = type.toLowerCase();
+    return lower.startsWith("image/") || lower.startsWith("audio/") || lower.startsWith("video/");
   }
 }

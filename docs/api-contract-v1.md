@@ -75,7 +75,7 @@
 
 - HTTP 状态码表达类别，`code` 为稳定的业务字符串码；`message` 可直接展示的温和中文（不含题目、说明原文）。
 - `202 Accepted` 也使用同一信封，`data = { "jobId": "...", "status": "queued", "pollAfterMs": 1000 }`。
-- 响应头：`X-Request-Id`；所有 API 与媒体响应 `Cache-Control: private, no-store`；H5 页面另加 `X-Robots-Tag: noindex, nofollow`、`Referrer-Policy: no-referrer`。
+- 响应头：`X-Request-Id`；默认所有 API 与媒体响应 `Cache-Control: private, no-store`。不可变爸爸素材（`DAD_PHOTO`、`DAD_VOICE_CLIP`）的内容响应改为 `Cache-Control: private, max-age=86400` 并返回强 `ETag`，`If-None-Match` 命中时 `304`。H5 页面另加 `X-Robots-Tag: noindex, nofollow`、`Referrer-Policy: no-referrer`。
 
 ### 1.4 错误码表
 
@@ -177,9 +177,9 @@ PRD 要求「家长验证」，未定义方式。**推荐默认**：爸爸在 iP
 
 - 存储：服务器本地私密目录或私有桶，**禁止公开访问**，不经静态直出。
 - 访问方式二选一（客户端都支持）：
-  1. `POST /media/{id}/playback` 返回短效签名地址 `url`，默认有效期 **5 分钟**；
+  1. `POST /media/{id}/playback` 返回短效签名地址 `url`。过期时间按 **1 小时**时间桶量化，同一主体对同一媒体在同一时间桶内重复调用返回完全相同的 `ticket` 与 `url`，剩余有效期为 1–2 小时；
   2. `GET /media/{id}/content?ticket=<ticket>` 鉴权流式读取（支持 HTTP Range，便于音频拖动）。签名地址即指向该端点。
-- 签名票据绑定 `mediaId`、主体、用途、过期时间；每次取流**再次**校验家庭、角色、用途、目标日、撤回与过期状态，因此撤回/删除/替换后旧地址立即失效。
+- 签名票据绑定 `mediaId`、主体、过期时间；每次取流**再次**校验家庭、角色、用途、目标日、撤回与过期状态，因此撤回/删除/替换后旧地址立即失效。
 - 签名地址只留内存，不进路由、持久缓存、日志和埋点。
 - 设备读取未完成说明原声：仅限本人当天、确认前的回听不适用（回听在端侧本地完成）；已确认说明的原声仅爸爸可读。
 - 爸爸留言：临时录音与未来留言仅爸爸可读；设备只能读取目标日为今天或历史的有效留言。
@@ -192,7 +192,7 @@ PRD 要求「家长验证」，未定义方式。**推荐默认**：爸爸在 iP
 | `INCOMPLETE_REASON_VOICE` | M4A/AAC、WAV、CAF | 10 MB | 30 秒 | 校验时长，不转写 |
 | `DAD_NOTE_AUDIO` | M4A/MP4(AAC)、WebM(Opus)、OGG、WAV、MP3、AAC | 20 MB | 60 秒（**推荐最短 1 秒**） | WebM/OGG 转 M4A(AAC)；iOS 可播格式原样保存 |
 | `ENGLISH_ATTEMPT_RECORDING` | M4A/AAC、WAV、CAF | 20 MB | 整句 30 秒 | 保留 7 天 |
-| `DAD_PHOTO`（P1） | JPEG、PNG、WebP、HEIC | 10 MB | — | 去元数据、生成缩略图 |
+| `DAD_PHOTO`（P1） | JPEG、PNG、WebP、HEIC | 10 MB | — | 原文件原样保存；读取时按场景懒生成磁盘缓存 WebP 变体（`avatar` 默认 512 px，`pb_celebration` 默认 1024 px）。`?variant=thumb\|avatar\|display\|original` 或 `?raw=1` 可覆盖。`Accept: */*`（含 iPad `URLSession`）默认返回 WebP；仅当 `Accept` 明确拒绝 WebP 或转码失败时回退原文件 |
 | `DAD_VOICE_CLIP`（P1） | M4A、MP3、WAV | 10 MB | 30 秒 | 转统一播放格式 |
 
 文件类型以**文件头探测**为准，不信任扩展名与 Content-Type。
@@ -1548,11 +1548,11 @@ AI 不可用时 `status: "failed"`，`ai: { "status": "degraded", "reason": "AI_
 删除本人尚未被业务引用的临时媒体（如未发布的留言录音、未提交的说明语音）。已被引用的媒体返回 `409 STATE_CONFLICT`，需通过对应业务删除接口处理。
 
 #### POST `/media/{id}/playback` — D / F
-`{ "url": "https://daddycoach.me/api/v1/media/01J.../content?ticket=...", "audioUrl": "(同 url，兼容 H5 方案命名)", "expiresAt": "2026-12-24T22:05:00+08:00", "mediaType": "audio/mp4", "durationSec": 12.4 }`
+`{ "url": "https://daddycoach.me/api/v1/media/01J.../content?ticket=...", "audioUrl": "(同 url，兼容 H5 方案命名)", "expiresAt": "2026-12-24T23:00:00+08:00", "mediaType": "audio/mp4", "durationSec": 12.4 }`。同一主体在同一 1 小时时间桶内重复调用返回相同 `url`。
 错误：403 `MEDIA_NOT_ACCESSIBLE`、410 `MEDIA_EXPIRED`、404。
 
 #### GET `/media/{id}/content?ticket=` — 签名票据或已鉴权主体
-流式返回，支持 `Range`，`Cache-Control: private, no-store`。
+流式返回，支持 `Range`。普通/儿童媒体 `Cache-Control: private, no-store`；`DAD_PHOTO` / `DAD_VOICE_CLIP` 为 `Cache-Control: private, max-age=86400` + 强 `ETag`，支持 `If-None-Match` → `304`。`DAD_PHOTO` 默认返回 WebP 变体（见 §2.6）。
 
 #### GET `/jobs/{id}` — 原授权主体
 ```json
@@ -1696,7 +1696,7 @@ codex exec --skip-git-repo-check --ephemeral --sandbox read-only \
 | 1 | 登录与时间 | `POST /auth/login` 请求 `{passphrase}`，响应 `{csrfToken, serverBusinessDate, expiresAt}`；Cookie `DC_SESSION`，`Secure; HttpOnly; SameSite=Lax; Path=/`，有效期 7 天、滑动续期（**技术补充**默认值）；登录前 `GET /auth/csrf`，登录后轮换；会话复验与服务端业务日：`GET /auth/session` 返回 `serverBusinessDate`、`tomorrow`；日报也返回这两个字段。明天一律按 `serverBusinessDate + 1` 计算，不用 `generatedAt` |
 | 2 | 日报 | `GET /reports/{date}` 返回各 summary、详情 ID（`mathSummary.items[].sessionId`、`englishSummary.items[].sessionId`）、`generatedAt`、`sourceVersion`、`aiService.status`、`dadNoteTranscriptionAvailable`，并按爸爸权限直接附带 `incompleteReasons` 正文与 `contentDeleted` 标记 |
 | 3 | 上传与转码 | `POST /dad-notes/{date}/audio` 使用 `multipart/form-data`（字段 `file`），无需先建上传任务；白名单与上限见 2.6；最短 1 秒、最长 60 秒；响应 `audioKey`（= `mediaId`）、`mediaId`、`durationSec`、`status`；可同步 200 或 `202 + jobId`；任务终态 `succeeded / failed / timeout`；错误 413 / 415 / 422 `AUDIO_INVALID` / 409 `DATE_ROLLED_OVER`；临时媒体可 `DELETE /media/{id}`，否则自动清理 |
-| 4 | 点播 | `GET /incomplete-reasons/{id}/voice` 直接返回音频流（支持 Range）；`POST /media/{id}/playback` 返回 `url`（同值别名 `audioUrl`）、`expiresAt`（5 分钟）、`mediaType`、`durationSec`；流端点支持 Range；撤销/删除/到期返回 403 `MEDIA_NOT_ACCESSIBLE` / 410 `MEDIA_EXPIRED`；`audioKey` 即媒体 ID；英文录音同样经 `POST /media/{id}/playback` 签发，爸爸可读本家庭 7 天内有效录音 |
+| 4 | 点播 | `GET /incomplete-reasons/{id}/voice` 直接返回音频流（支持 Range）；`POST /media/{id}/playback` 返回 `url`（同值别名 `audioUrl`）、`expiresAt`（1 小时时间桶量化，剩余 1–2 小时；同一主体同一媒体在同一时间桶内 URL 稳定）、`mediaType`、`durationSec`；流端点支持 Range；撤销/删除/到期返回 403 `MEDIA_NOT_ACCESSIBLE` / 410 `MEDIA_EXPIRED`；`audioKey` 即媒体 ID；英文录音同样经 `POST /media/{id}/playback` 签发，爸爸可读本家庭 7 天内有效录音 |
 | 5 | 留言与冲突 | 无记录 `note: null`；首建 `version: 0`；DELETE 带 `version` 与幂等键；未传 `keepAudio: true` 时 PUT 省略 `audioKey` 即清空音频；`keepAudio: true` 且未提供新音频时保留已有语音并按实际内容重算 `contentType`；历史日期可写纯文字留言；留言视图返回 `savedAt`；`GET /home` 另返回 `latestDadTextNote`；字数按 Unicode 扩展字素；`transcribe` 由 H5 按条传入，未部署 Whisper 时忽略并按 `false` 保存；`transcript` 缺失或 `null` 表示无转写（B1）；幂等键 `Idempotency-Key`（兼容 `X-Client-Request-Id`），幂等记录保留 48 小时；409 业务码 `VERSION_CONFLICT` / `DATE_ROLLED_OVER` / `IDEMPOTENCY_CONFLICT`，`data` 带 `currentVersion`、`serverBusinessDate`、`current` |
 | 6 | H02 | 设备列表 `GET /devices`；隐私确认 `PUT /family/privacy-confirmation`；删除指定学习记录 `DELETE /learning-records/{type}/{id}`、指定英文录音 `DELETE /english/attempts/{id}/recording`、说明内容 `DELETE /incomplete-reasons/{id}/content`；家庭清空 `DELETE /family/data`（口令二次验证）；删除操作写脱敏审计日志（时间、主体、对象类型与 ID，不含内容）；删除后媒体立即置为不可访问，已签发地址下次取流即被拒绝 |
 | 7 | 家庭配置 | H5 通过 `GET /family/settings` 读取 `dadAvatar.mediaId`；iPad 更新后 `settingsVersion` 递增，H5 刷新日报时重新读取 |
