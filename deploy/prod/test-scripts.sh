@@ -21,7 +21,7 @@ cleanup() {
 }
 trap cleanup EXIT
 
-for script in deploy.sh init-env.sh init-host.sh backup-db.sh migrate-from-local.sh package-release.sh test-scripts.sh lib.sh; do
+for script in deploy.sh init-env.sh init-host.sh backup-db.sh migrate-from-local.sh package-release.sh test-scripts.sh test-healthcheck.sh healthcheck.sh lib.sh; do
   [[ -f "$SCRIPT_DIR/$script" ]] || fail "missing $script"
   bash -n "$SCRIPT_DIR/$script" || fail "syntax error in $script"
 done
@@ -613,5 +613,8 @@ else
   fi
   echo "SKIP: PostgreSQL is not available for multi-clip version=3 import verification"
 fi
+
+bash "$SCRIPT_DIR/test-healthcheck.sh"
+pass "daily production healthcheck script regression"
 
 echo "All deploy/prod script regression tests passed."

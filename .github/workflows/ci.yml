@@ -44,5 +44,7 @@ jobs:
         run: bash deploy/local/test-scripts.sh
       - name: Production script regression tests
         run: bash deploy/prod/test-scripts.sh
+      - name: Production healthcheck regression tests
+        run: bash deploy/prod/test-healthcheck.sh
       - name: Production compose config
         run: docker compose -f deploy/prod/docker-compose.yml --env-file deploy/prod/.env.example config
