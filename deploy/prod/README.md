@@ -122,16 +122,16 @@ Import takes a pre-import `pg_dump`, rewrites `family_id` / `storage_key`, check
 3. If a bad asset import landed, restore the pre-import dump into PostgreSQL and copy the previous media volume snapshot if needed.
 4. Confirm `/api/v1/health` and the running container image ID / git SHA label.
 
-## Daily production healthcheck
+## Production healthcheck
 
-GitHub Actions runs `deploy/prod/healthcheck.sh` every day at 09:00 UTC+8 (`cron: '0 1 * * *'`) and on `workflow_dispatch`. The script checks:
+GitHub Actions runs `deploy/prod/healthcheck.sh` hourly during waking hours 08:17–23:17 UTC+8 (`cron: '17 0-15 * * *'` UTC) and on `workflow_dispatch`. The schedule stays quiet 00:00–07:59 UTC+8. The script checks:
 
 - `https://daddycoach.me/` returns HTTP 200 with a non-empty body that is not a 502/503 error page, within 10 seconds; slower than 5 seconds is an anomaly
 - `https://www.daddycoach.me/` returns HTTP 301 without following redirects, and `Location` is `https://daddycoach.me` or `https://daddycoach.me/`
 - `https://daddycoach.me/api/v1/health` returns HTTP 200 and JSON `code == "OK"`, `data.status == "UP"`, `data.db == "UP"`; slower than 5 seconds is an anomaly
 - TLS certificate on `daddycoach.me:443` is currently valid and expires in at least 15 days (`openssl s_client` + `openssl x509`)
 
-Healthy days exit 0 and do **not** call the alert webhook. Any anomaly is collected into one JSON payload and POSTed only when `ALERT_WEBHOOK_URL` and `ALERT_WEBHOOK_SECRET` are set. Configure those two GitHub Actions secrets before relying on alerts. The workflow never prints secret values. An anomaly still fails the workflow after a successful webhook delivery.
+Healthy runs exit 0 and do **not** call the alert webhook. Any anomaly is collected into one JSON payload and POSTed only when `ALERT_WEBHOOK_URL` and `ALERT_WEBHOOK_SECRET` are set. Configure those two GitHub Actions secrets before relying on alerts. The workflow never prints secret values. An anomaly still fails the workflow after a successful webhook delivery.
 
 Override URLs and thresholds with `HEALTHCHECK_*` variables for local tests. Do not point regression tests at the production webhook.
 

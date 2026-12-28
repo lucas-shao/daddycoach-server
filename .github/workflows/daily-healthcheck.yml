@@ -2,7 +2,8 @@ name: Daily healthcheck
 
 on:
   schedule:
-    - cron: '0 1 * * *'
+    # Hourly 08:17–23:17 UTC+8 (00:17–15:17 UTC). Quiet 00:00–07:59 UTC+8.
+    - cron: '17 0-15 * * *'
   workflow_dispatch:
 
 permissions:
